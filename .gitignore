@@ -1,0 +1,6 @@
+node_modules/
+.env
+*.log
+demo/out/
+demo/files/
+demo/tampered/

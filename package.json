@@ -1,0 +1,16 @@
+{
+  "name": "releaseproof",
+  "version": "0.1.0",
+  "description": "Tamper-evident software releases on the Compellio Registry API",
+  "type": "module",
+  "bin": { "releaseproof": "src/cli.js" },
+  "scripts": {
+    "registry:up": "docker compose -f registry/docker-compose.yml up -d",
+    "registry:down": "docker compose -f registry/docker-compose.yml down",
+    "web": "node server.js",
+    "demo": "node demo/run-demo.js",
+    "test": "node --test test/"
+  },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}

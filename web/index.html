@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReleaseProof · Verify a release</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --ink: #16181d; --muted: #5d6470; --line: #dcd9d2; --card: #ffffff;
+    --ok: #17803d; --ok-bg: #e8f5ec; --warn: #a15c00; --warn-bg: #fdf1df; --bad: #b42318; --bad-bg: #fdecea;
+    --accent: #1f3a8a;
+    --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 40px 16px 64px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; border-bottom: 2px solid var(--ink); padding-bottom: 12px; }
+  h1 { font-size: 28px; margin: 0; letter-spacing: -0.02em; }
+  header p { margin: 0; color: var(--muted); }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 32px 0 10px; }
+  #drop { display: block; margin-top: 28px; border: 2px dashed var(--line); background: var(--card); padding: 40px 20px; text-align: center; cursor: pointer; transition: border-color .15s; }
+  #drop.over, #drop:hover { border-color: var(--accent); }
+  #drop strong { display: block; font-size: 20px; }
+  #drop span { color: var(--muted); }
+  #verdict { margin-top: 24px; padding: 20px 22px; border-left: 6px solid; display: none; }
+  #verdict.show { display: block; }
+  #verdict .label { font-size: 22px; font-weight: 700; }
+  #verdict p { margin: 6px 0 0; }
+  .VERIFIED { border-color: var(--ok); background: var(--ok-bg); color: var(--ok); }
+  .REVOKED { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
+  .TAMPERED_FILE, .UNKNOWN, .TAMPERED_RECORD, .ERROR { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
+  #verdict p { color: var(--ink); }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
+  td, th { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { width: 150px; color: var(--muted); font-weight: 500; }
+  td.mono, .mono { font-family: var(--mono); font-size: 13px; word-break: break-all; }
+  ul.checks { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); }
+  ul.checks li { padding: 9px 12px; border-bottom: 1px solid var(--line); }
+  ul.checks li:last-child, tr:last-child td, tr:last-child th { border-bottom: 0; }
+  .y { color: var(--ok); font-weight: 700; } .n { color: var(--bad); font-weight: 700; } .w { color: var(--warn); font-weight: 700; }
+  a { color: var(--accent); }
+  details { margin-top: 40px; color: var(--muted); }
+  details input { width: 100%; font: 14px var(--mono); padding: 6px 8px; margin: 4px 0 10px; border: 1px solid var(--line); }
+  #recent td { font-size: 14px; }
+  .hidden { display: none; }
+  footer { margin-top: 48px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+  @media (max-width: 560px) { th { width: 110px; } h1 { font-size: 24px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ReleaseProof</h1>
+    <p>Check that a software release is the original, before you install it.</p>
+  </header>
+
+  <label id="drop">
+    <input id="file" type="file" hidden>
+    <strong>Drop a release file here</strong>
+    <span>or click to choose one. The file never leaves your computer: only its SHA-256 is checked.</span>
+  </label>
+
+  <section id="verdict" aria-live="polite">
+    <div class="label" id="verdict-label"></div>
+    <p id="verdict-message"></p>
+  </section>
+
+  <section id="details" class="hidden">
+    <h2>File</h2>
+    <table><tbody id="file-rows"></tbody></table>
+
+    <div id="checks-block" class="hidden">
+      <h2>Checks against the blockchain</h2>
+      <ul class="checks" id="checks"></ul>
+    </div>
+
+    <div id="record-block" class="hidden">
+      <h2>Registered release</h2>
+      <table><tbody id="record-rows"></tbody></table>
+    </div>
+
+    <div id="history-block" class="hidden">
+      <h2>Version history</h2>
+      <table><tbody id="history-rows"></tbody></table>
+    </div>
+  </section>
+
+  <h2>Registered releases</h2>
+  <table><tbody id="recent"><tr><td>Loading…</td></tr></tbody></table>
+
+  <details>
+    <summary>Connection settings</summary>
+    <label>Registry API <input id="api"></label>
+    <label>Blockchain RPC <input id="rpc"></label>
+    <label>Explorer <input id="explorer"></label>
+  </details>
+
+  <footer>Records are Tokenised Asset Records (TARs) on the Compellio Registry API, anchored in a smart contract per release.</footer>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -14,6 +14,19 @@ A client who downloads a software release cannot easily tell whether the file is
 | Someone with Registry access registers a backdoored build under the publisher's name | ✘ **UNTRUSTED PUBLISHER**, because it is not signed with a key the publisher's domain publishes |
 | Someone edits the Registry database (for example to hide a revocation) | ✘ **TAMPERED RECORD**, because the record no longer matches the on-chain checksum or the publisher's signature |
 
+Screenshots of the verify page (`npm run web`), running against the local Registry API and chain:
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/verified.png" alt="Verified original"><br><b>Original release.</b> Every check passes: the record matches the on-chain checksum and carries the publisher's signature.</td>
+    <td width="50%"><img src="docs/untrusted.png" alt="Untrusted publisher"><br><b>Impersonation.</b> A build registered as "Demo Software LLC" with an attacker's key. The key is not published by the company's domain.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/revoked.png" alt="Revoked by the publisher"><br><b>Revoked release.</b> The publisher signed a new TAR version with the reason (a CVE). Version 1 stays readable.</td>
+    <td width="50%"><img src="docs/tampered.png" alt="Tampered record"><br><b>Edited database.</b> Someone turned "revoked" back into "active" in the Registry storage. The checksum and the signature no longer match.</td>
+  </tr>
+</table>
+
 ## Why now: the EU Cyber Resilience Act
 
 The Cyber Resilience Act (Regulation (EU) 2024/2847) applies to software sold on the EU market. Its reporting obligations apply from 11 September 2026 and its main obligations from 11 December 2027. Among other things, manufacturers must:
@@ -94,6 +107,8 @@ node demo/run-demo.js --no-pause   # all at once
 node demo/run-demo.js --reset      # start from an empty local chain first
 ```
 
+To try the verify page with ready-made files, `npm run seed` (or `node demo/seed.js --reset` for an empty chain first) registers four demo releases and writes them with their SBOMs to `demo/files/`: an original, a revoked one, its fixed successor and an attacker's build. Drag them onto http://localhost:3000.
+
 Step 4 plays an attacker who registers a backdoored build as "Demo Software LLC" with a key of their own. Step 6 plays the insider: it edits the Registry's JSON storage inside the container to turn a revoked release back into an active one. The record is restored at the end.
 
 ### Tests
@@ -125,6 +140,7 @@ src/cli.js           Command-line tool
 web/                 Verify page (index.html, app.js)
 server.js            Static server for the verify page
 demo/run-demo.js     Scripted demo of the five scenarios
+demo/seed.js         Demo releases for the verify page
 demo/publishers.js   Local stand-ins for the publishers' websites (key files)
 test/                Unit and end-to-end tests
 registry/            docker-compose.yml from compellio/DCAP.Web (Registry API v0.0.9+, Anvil, Otterscan)

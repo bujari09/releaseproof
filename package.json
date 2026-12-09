@@ -9,6 +9,7 @@
     "registry:down": "docker compose -f registry/docker-compose.yml down",
     "web": "node server.js",
     "demo": "node demo/run-demo.js",
+    "seed": "node demo/seed.js",
     "test": "node --test test/"
   },
   "engines": { "node": ">=20" },

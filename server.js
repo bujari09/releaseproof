@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { startPublisherSites } from './demo/publishers.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? 3000);
@@ -28,3 +29,8 @@ createServer(async (req, res) => {
     res.writeHead(500, { 'Content-Type': 'text/plain' }).end('Cannot read file');
   }
 }).listen(port, () => console.log(`ReleaseProof verify page: http://localhost:${port}`));
+
+// Local demo: also serve the demo publishers' key files (set RP_DEMO_PUBLISHERS=0 to skip).
+if (process.env.RP_DEMO_PUBLISHERS !== '0') {
+  startPublisherSites().catch((err) => console.error(`Demo publisher sites not started: ${err.message}`));
+}

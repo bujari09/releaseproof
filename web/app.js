@@ -21,6 +21,7 @@ const LABELS = {
   [VERDICT.TAMPERED_FILE]: '✘ Modified file',
   [VERDICT.UNKNOWN]: '✘ Unknown file',
   [VERDICT.TAMPERED_RECORD]: '✘ Tampered record',
+  [VERDICT.UNTRUSTED_PUBLISHER]: '✘ Untrusted publisher',
   ERROR: '✘ Could not verify',
 };
 
@@ -60,7 +61,7 @@ async function verifyHash(sha256, fileName, size) {
     const status = r.tar.data.status === 'revoked'
       ? `<li><span class="w">⚠</span> Status: revoked</li>`
       : `<li><span class="y">✔</span> Status: active</li>`;
-    $('checks').innerHTML = r.integrity.checks
+    $('checks').innerHTML = [...r.integrity.checks, ...r.publisher.checks]
       .map((c) => `<li><span class="${c.ok ? 'y' : 'n'}">${c.ok ? '✔' : '✘'}</span> ${esc(c.label)}</li>`).join('') + status;
     $('checks-block').classList.remove('hidden');
   }
@@ -69,7 +70,8 @@ async function verifyHash(sha256, fileName, size) {
     const d = r.tar.data;
     $('record-rows').innerHTML = rows([
       ['Product', `${d.product} ${d.version}`],
-      ['Publisher', d.publisher],
+      ['Publisher', d.publisherDomain ? `${d.publisher} (${d.publisherDomain})` : d.publisher],
+      ['Signed with', d.signature && `key ${d.signature.kid} (${d.signature.alg})`],
       ['File name', d.fileName],
       ['Registered SHA-256', d.sha256],
       ['Released', d.releasedAt],

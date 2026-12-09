@@ -33,8 +33,8 @@ export const PROFILE_ID = 'urn:releaseproof:profile:software-release:v1';
 export const RECORD_TYPE = 'SoftwareRelease';
 
 const RECORD_FIELDS = [
-  'type', 'product', 'version', 'fileName', 'sha256', 'sizeBytes', 'publisher',
-  'releasedAt', 'status', 'commit', 'notes', 'revokedAt', 'revokedReason',
+  'type', 'product', 'version', 'fileName', 'sha256', 'sizeBytes', 'publisher', 'publisherDomain',
+  'releasedAt', 'status', 'commit', 'notes', 'revokedAt', 'revokedReason', 'signature',
 ];
 
 // Function selectors of the TAR smart contract (ITAR interface).
@@ -49,6 +49,7 @@ export const VERDICT = {
   TAMPERED_FILE: 'TAMPERED_FILE',
   UNKNOWN: 'UNKNOWN',
   TAMPERED_RECORD: 'TAMPERED_RECORD',
+  UNTRUSTED_PUBLISHER: 'UNTRUSTED_PUBLISHER',
 };
 
 // ---------------------------------------------------------------- hashing
@@ -72,6 +73,105 @@ export async function sha256Hex(data) {
 }
 
 const normHex = (h) => String(h ?? '').replace(/^0x/i, '').toLowerCase();
+
+// ---------------------------------------------------------------- publisher identity
+// Each publisher holds an ECDSA P-256 key (ES256) and signs every version of its release records.
+// The public key is published on the publisher's own domain:
+//   https://<publisherDomain>/.well-known/releaseproof.json
+//   { "publisher": "Demo Software LLC", "domain": "...", "keys": [{ "kid": "...", "alg": "ES256", "jwk": {...} }] }
+// The signature is part of the TAR data, so the blockchain anchors it together with the record.
+
+export const PUBLISHER_DOC_PATH = '/.well-known/releaseproof.json';
+const ES256 = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
+
+const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = (s) => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+// A host name with an optional port. Plain http is only used for localhost (local demo).
+export function publisherDocUrl(domain) {
+  const d = String(domain ?? '').toLowerCase();
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/.test(d)) throw new Error(`Not a domain: ${domain}`);
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(d);
+  return `${local ? 'http' : 'https'}://${d}${PUBLISHER_DOC_PATH}`;
+}
+
+const publicPart = ({ kty, crv, x, y }) => ({ kty, crv, x, y });
+
+// Key id: SHA-256 of the canonical public key (in the spirit of the RFC 7638 thumbprint), first 16 hex digits.
+export async function keyId(jwk) {
+  return (await sha256Hex(canonicalize(publicPart(jwk)))).slice(0, 16);
+}
+
+// New signing key, and the public file the publisher puts on its website.
+export async function generatePublisherKey({ publisher, domain }) {
+  publisherDocUrl(domain);
+  const pair = await crypto.subtle.generateKey(ES256, true, ['sign', 'verify']);
+  const privateJwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  const kid = await keyId(privateJwk);
+  return {
+    signer: { kid, publisher, domain, jwk: privateJwk },
+    publicDoc: { publisher, domain, keys: [{ kid, alg: 'ES256', jwk: publicPart(privateJwk) }] },
+  };
+}
+
+const unsigned = (data) => { const { signature, ...rest } = data; return rest; };
+
+// Signs a release record (every field except "signature").
+export async function signRecord(data, signer) {
+  const key = await crypto.subtle.importKey('jwk', signer.jwk, ES256, false, ['sign']);
+  const bytes = new TextEncoder().encode(canonicalize(unsigned(data)));
+  const value = b64url(await crypto.subtle.sign(ES256, key, bytes));
+  return { ...unsigned(data), signature: { alg: 'ES256', kid: signer.kid, value } };
+}
+
+export async function fetchPublisherDoc(domain) {
+  const url = publisherDocUrl(domain);
+  let res;
+  try {
+    res = await fetch(url, { headers: { Accept: 'application/json' } });
+  } catch (err) {
+    throw new Error(`cannot reach ${url} (${err.message})`);
+  }
+  if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+  return res.json();
+}
+
+// Checks that a record was signed by the publisher it names, with a key published on the publisher's domain.
+export async function checkPublisher(data, resolvePublisher = fetchPublisherDoc) {
+  const domain = data.publisherDomain;
+  const sig = data.signature;
+  const checks = [];
+  const done = () => ({ ok: checks.every((c) => c.ok), checks, domain });
+
+  if (!domain || !sig?.value) {
+    checks.push({ ok: false, label: 'Record is not signed by a publisher key' });
+    return done();
+  }
+  let url, doc;
+  try {
+    url = publisherDocUrl(domain);
+    doc = await resolvePublisher(domain);
+  } catch (err) {
+    checks.push({ ok: false, label: `Publisher key file not found: ${err.message}` });
+    return done();
+  }
+  const entry = (doc?.keys ?? []).find((k) => k.kid === sig.kid && k.alg === 'ES256');
+  checks.push({ ok: !!entry, label: entry ? `Signing key ${sig.kid} is published at ${url}` : `Signing key ${sig.kid} is not published at ${url}` });
+  if (entry) {
+    let valid = false;
+    try {
+      const key = await crypto.subtle.importKey('jwk', publicPart(entry.jwk), ES256, false, ['verify']);
+      valid = await crypto.subtle.verify(ES256, key, unb64url(sig.value), new TextEncoder().encode(canonicalize(unsigned(data))));
+    } catch { /* malformed key or signature */ }
+    checks.push({ ok: valid, label: valid ? 'Publisher signature is valid for this record' : 'Publisher signature does not match this record' });
+  }
+  const sameName = doc?.publisher === data.publisher;
+  checks.push({
+    ok: sameName,
+    label: sameName ? `${domain} belongs to "${data.publisher}"` : `Record says "${data.publisher}", but ${domain} belongs to "${doc?.publisher}"`,
+  });
+  return done();
+}
 
 // ---------------------------------------------------------------- Registry API
 
@@ -169,7 +269,7 @@ export async function ensureProfile(reg) {
 
 // ---------------------------------------------------------------- releases
 
-export function buildReleaseRecord({ profileId, fileName, sha256, sizeBytes, product, version, publisher, commit, notes, releasedAt }) {
+export function buildReleaseRecord({ profileId, fileName, sha256, sizeBytes, product, version, publisher, publisherDomain, commit, notes, releasedAt }) {
   if (!product || !version || !publisher) throw new Error('product, version and publisher are required');
   return {
     '@context': profileId,
@@ -180,6 +280,7 @@ export function buildReleaseRecord({ profileId, fileName, sha256, sizeBytes, pro
     sha256,
     sizeBytes,
     publisher,
+    publisherDomain: publisherDomain || undefined,
     releasedAt: releasedAt ?? new Date().toISOString(),
     status: 'active',
     commit: commit || undefined,
@@ -193,7 +294,8 @@ export async function findReleaseIdsByHash(reg, sha256) {
   return uniqueIds(await reg.find({ 'data.sha256': sha256 }));
 }
 
-export async function registerRelease(reg, info) {
+// With a signer, the record is signed with the publisher's key (publisher and domain come from the signer).
+export async function registerRelease(reg, info, signer) {
   const existing = await findReleaseIdsByHash(reg, info.sha256);
   if (existing.length) {
     const err = new Error(`This file is already registered as ${existing[0]}`);
@@ -201,20 +303,23 @@ export async function registerRelease(reg, info) {
     throw err;
   }
   const { profileId } = await ensureProfile(reg);
-  return reg.create(buildReleaseRecord({ ...info, profileId }));
+  if (!signer) return reg.create(buildReleaseRecord({ ...info, profileId }));
+  const record = buildReleaseRecord({ ...info, publisher: signer.publisher, publisherDomain: signer.domain, profileId });
+  return reg.create(await signRecord(record, signer));
 }
 
-export async function revokeRelease(reg, sha256, reason) {
+export async function revokeRelease(reg, sha256, reason, signer) {
   const [id] = await findReleaseIdsByHash(reg, sha256);
   if (!id) throw new Error('No registered release has this SHA-256');
   const latest = await reg.get(id);
   if (latest.data.status === 'revoked') throw new Error(`Release ${id} is already revoked`);
-  await reg.update(id, {
-    ...latest.data,
+  const revoked = {
+    ...unsigned(latest.data),
     status: 'revoked',
     revokedAt: new Date().toISOString(),
     revokedReason: reason || 'Revoked by publisher',
-  });
+  };
+  await reg.update(id, signer ? await signRecord(revoked, signer) : revoked);
   return reg.get(id);
 }
 
@@ -245,11 +350,35 @@ export async function checkRecordIntegrity(rpc, tar) {
   return { ok: checks.every((c) => c.ok), checks, local, api, chain };
 }
 
-// Full verification of a file, given its SHA-256 (and optionally its file name).
-export async function verifyRelease({ reg, rpc, sha256, fileName }) {
-  const result = { sha256, fileName, verdict: null, tar: null, integrity: null, message: '' };
+// Verdict for one candidate record.
+async function judge(reg, rpc, id, resolvePublisher) {
+  const tar = await reg.get(id);
+  const integrity = await checkRecordIntegrity(rpc, tar);
+  const publisher = await checkPublisher(tar.data, resolvePublisher);
+  const d = tar.data;
+  let verdict, message;
+  if (!integrity.ok) {
+    verdict = VERDICT.TAMPERED_RECORD;
+    message = 'The Registry record does not match what the blockchain anchored. The record itself has been altered. Do not trust it.';
+  } else if (!publisher.ok) {
+    verdict = VERDICT.UNTRUSTED_PUBLISHER;
+    message = `This file is registered as ${d.product} ${d.version} by "${d.publisher}", but the record is not signed with a key that ${d.publisherDomain ?? 'the publisher'} publishes. Anyone can type a company name. Do not install it.`;
+  } else if (d.status === 'revoked') {
+    verdict = VERDICT.REVOKED;
+    message = `This is the original ${d.product} ${d.version}, but ${d.publisher} (${d.publisherDomain}) revoked it: ${d.revokedReason}`;
+  } else {
+    verdict = VERDICT.VERIFIED;
+    message = `Original release: ${d.product} ${d.version}, signed by ${d.publisher} (${d.publisherDomain}).`;
+  }
+  return { verdict, message, tar, integrity, publisher };
+}
 
-  const ids = await findReleaseIdsByHash(reg, sha256);
+// Full verification of a file, given its SHA-256 (and optionally its file name).
+// expectDomain: optional, the publisher domain the user expects (e.g. from the vendor contract).
+export async function verifyRelease({ reg, rpc, sha256, fileName, resolvePublisher = fetchPublisherDoc, expectDomain }) {
+  const result = { sha256, fileName, verdict: null, tar: null, integrity: null, publisher: null, message: '' };
+
+  let ids = await findReleaseIdsByHash(reg, sha256);
   if (!ids.length) {
     // Same file name registered with another hash: the file was modified.
     const byName = fileName ? uniqueIds(await reg.find({ 'data.fileName': fileName })) : [];
@@ -264,19 +393,21 @@ export async function verifyRelease({ reg, rpc, sha256, fileName }) {
     return result;
   }
 
-  const tar = await reg.get(ids[0]);
-  result.tar = tar;
-  result.integrity = await checkRecordIntegrity(rpc, tar);
-
-  if (!result.integrity.ok) {
-    result.verdict = VERDICT.TAMPERED_RECORD;
-    result.message = 'The Registry record does not match what the blockchain anchored. The record itself has been altered. Do not trust it.';
-  } else if (tar.data.status === 'revoked') {
-    result.verdict = VERDICT.REVOKED;
-    result.message = `This is the original ${tar.data.product} ${tar.data.version}, but ${tar.data.publisher} revoked it: ${tar.data.revokedReason}`;
-  } else {
-    result.verdict = VERDICT.VERIFIED;
-    result.message = `Original release: ${tar.data.product} ${tar.data.version}, published by ${tar.data.publisher}.`;
+  // Anyone with Registry access can add records for the same hash: judge each and prefer one the publisher signed.
+  ids = ids.slice(0, 10);
+  const judged = [];
+  for (const id of ids) {
+    const j = await judge(reg, rpc, id, resolvePublisher);
+    if (expectDomain && j.publisher.ok && j.tar.data.publisherDomain !== expectDomain) {
+      j.publisher.ok = false;
+      j.publisher.checks.push({ ok: false, label: `Expected publisher ${expectDomain}, but the record is signed by ${j.tar.data.publisherDomain}` });
+      j.verdict = VERDICT.UNTRUSTED_PUBLISHER;
+      j.message = `This release is signed by ${j.tar.data.publisherDomain}, not by ${expectDomain}. Do not install it.`;
+    }
+    judged.push(j);
   }
-  return result;
+  // A signed revocation wins, so a second record cannot hide it.
+  const rank = { REVOKED: 0, VERIFIED: 1, TAMPERED_RECORD: 2, UNTRUSTED_PUBLISHER: 3 };
+  const best = judged.sort((a, b) => rank[a.verdict] - rank[b.verdict])[0];
+  return { ...result, ...best };
 }

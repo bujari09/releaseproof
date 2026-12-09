@@ -4,3 +4,6 @@ node_modules/
 demo/out/
 demo/files/
 demo/tampered/
+demo/keys/
+keys/
+*.key.json

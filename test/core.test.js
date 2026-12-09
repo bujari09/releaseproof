@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULTS, Registry, VERDICT, canonicalize, sha256Hex, parseTarId, buildReleaseRecord,
-  registerRelease, revokeRelease, verifyRelease,
+  registerRelease, revokeRelease, verifyRelease, generatePublisherKey, signRecord, checkPublisher, publisherDocUrl,
 } from '../src/core.js';
 
 test('canonicalize sorts keys recursively and drops undefined (RFC 8785 subset)', () => {
@@ -28,27 +28,64 @@ test('buildReleaseRecord requires product, version and publisher', () => {
   assert.equal(r['@context'], 'p');
 });
 
+test('publisherDocUrl uses https, and http only for localhost', () => {
+  assert.equal(publisherDocUrl('demo-software.example'), 'https://demo-software.example/.well-known/releaseproof.json');
+  assert.equal(publisherDocUrl('localhost:4001'), 'http://localhost:4001/.well-known/releaseproof.json');
+  assert.throws(() => publisherDocUrl('evil.example/path'));
+  assert.throws(() => publisherDocUrl('user@evil.example'));
+});
+
+test('publisher signature: valid, altered record, foreign key, wrong name, unsigned', async () => {
+  const pub = await generatePublisherKey({ publisher: 'Demo Software LLC', domain: 'demo.example' });
+  const resolve = async (domain) => (domain === 'demo.example' ? pub.publicDoc : Promise.reject(new Error('no such site')));
+  const record = buildReleaseRecord({ profileId: 'p', sha256: 'ab', product: 'A', version: '1', publisher: 'Demo Software LLC', publisherDomain: 'demo.example' });
+
+  const signed = await signRecord(record, pub.signer);
+  assert.equal((await checkPublisher(signed, resolve)).ok, true);
+
+  assert.equal((await checkPublisher({ ...signed, sha256: 'cd' }, resolve)).ok, false, 'altered after signing');
+
+  const attacker = await generatePublisherKey({ publisher: 'Demo Software LLC', domain: 'demo.example' });
+  assert.equal((await checkPublisher(await signRecord(record, attacker.signer), resolve)).ok, false, 'key not published by the domain');
+
+  const renamed = await signRecord({ ...record, publisher: 'Other Corp' }, pub.signer);
+  assert.equal((await checkPublisher(renamed, resolve)).ok, false, 'name does not match the domain');
+
+  assert.equal((await checkPublisher(record, resolve)).ok, false, 'unsigned');
+  assert.equal((await checkPublisher({ ...signed, publisherDomain: 'gone.example' }, resolve)).ok, false, 'key file unreachable');
+});
+
 // End-to-end against a running Registry (docker compose up -d). Skipped when it is not running.
 const reg = new Registry(process.env.RP_API ?? DEFAULTS.api);
 const registryUp = await reg.find({ 'data.type': '__ping__' }).then(() => true, () => false);
 
-test('register, verify, detect a modified file, revoke', { skip: !registryUp && 'Registry is not running' }, async () => {
+test('register, verify, detect a modified file, impersonation, revoke', { skip: !registryUp && 'Registry is not running' }, async () => {
   const rpc = process.env.RP_RPC ?? DEFAULTS.rpc;
+  const pub = await generatePublisherKey({ publisher: 'Test', domain: 'test.example' });
+  const resolvePublisher = async () => pub.publicDoc;
+  const signer = pub.signer;
   const content = `test artefact ${Date.now()} ${Math.random()}`;
   const sha256 = await sha256Hex(content);
   const fileName = `test-${sha256.slice(0, 8)}.bin`;
 
-  await registerRelease(reg, { fileName, sha256, sizeBytes: content.length, product: 'TestApp', version: '0.0.1', publisher: 'Test' });
-  await assert.rejects(registerRelease(reg, { fileName, sha256, sizeBytes: 1, product: 'TestApp', version: '0.0.1', publisher: 'Test' }), /already registered/);
+  await registerRelease(reg, { fileName, sha256, sizeBytes: content.length, product: 'TestApp', version: '0.0.1' }, signer);
+  await assert.rejects(registerRelease(reg, { fileName, sha256, sizeBytes: 1, product: 'TestApp', version: '0.0.1' }, signer), /already registered/);
 
-  assert.equal((await verifyRelease({ reg, rpc, sha256, fileName })).verdict, VERDICT.VERIFIED);
+  assert.equal((await verifyRelease({ reg, rpc, sha256, fileName, resolvePublisher })).verdict, VERDICT.VERIFIED);
+  assert.equal((await verifyRelease({ reg, rpc, sha256, fileName, resolvePublisher, expectDomain: 'other.example' })).verdict, VERDICT.UNTRUSTED_PUBLISHER);
 
   const modified = await sha256Hex(content + 'X');
-  assert.equal((await verifyRelease({ reg, rpc, sha256: modified, fileName })).verdict, VERDICT.TAMPERED_FILE);
-  assert.equal((await verifyRelease({ reg, rpc, sha256: modified, fileName: 'other.bin' })).verdict, VERDICT.UNKNOWN);
+  assert.equal((await verifyRelease({ reg, rpc, sha256: modified, fileName, resolvePublisher })).verdict, VERDICT.TAMPERED_FILE);
+  assert.equal((await verifyRelease({ reg, rpc, sha256: modified, fileName: 'other.bin', resolvePublisher })).verdict, VERDICT.UNKNOWN);
 
-  await revokeRelease(reg, sha256, 'test');
-  const revoked = await verifyRelease({ reg, rpc, sha256, fileName });
+  // An attacker registers another file under the same publisher name with its own key.
+  const attacker = await generatePublisherKey({ publisher: 'Test', domain: 'test.example' });
+  const fake = await sha256Hex(content + ' backdoor');
+  await registerRelease(reg, { fileName: `fake-${fake.slice(0, 8)}.bin`, sha256: fake, sizeBytes: 1, product: 'TestApp', version: '0.0.2' }, attacker.signer);
+  assert.equal((await verifyRelease({ reg, rpc, sha256: fake, resolvePublisher })).verdict, VERDICT.UNTRUSTED_PUBLISHER);
+
+  await revokeRelease(reg, sha256, 'test', signer);
+  const revoked = await verifyRelease({ reg, rpc, sha256, fileName, resolvePublisher });
   assert.equal(revoked.verdict, VERDICT.REVOKED);
   assert.equal(revoked.tar.version, 2);
 });

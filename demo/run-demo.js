@@ -3,13 +3,14 @@
 // Run from the repository root with the Registry running:  node demo/run-demo.js
 //   --reset     start from an empty local chain (deletes all local TARs)
 //   --no-pause  run every step without waiting for Enter
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, rm, writeFile, appendFile, copyFile, readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sha256Hex } from '../src/core.js';
+import { sha256Hex, publisherDocUrl } from '../src/core.js';
+import { keyFile } from './publishers.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = new Set(process.argv.slice(2));
@@ -45,6 +46,16 @@ if (args.has('--reset')) {
   console.log();
 }
 
+// The publisher's key file must be online (npm run web serves it too; otherwise start it here).
+const pubDomain = 'localhost:4001';
+const publisherKey = keyFile(pubDomain);
+let sites = null;
+const sitesUp = () => fetch(publisherDocUrl(pubDomain)).then((r) => r.ok, () => false);
+if (!(await sitesUp())) {
+  sites = spawn(process.execPath, ['demo/publishers.js'], { cwd: root, stdio: 'ignore' });
+  while (!(await sitesUp())) await new Promise((r) => setTimeout(r, 200));
+}
+
 await rm(out, { recursive: true, force: true });
 await mkdir(join(out, 'download'), { recursive: true });
 const original = join(out, file);
@@ -53,7 +64,7 @@ await writeFile(original, randomBytes(200_000));
 
 await step(`1. The publisher registers release ${version} (one TAR, anchored on-chain)`);
 run(process.execPath, ['src/cli.js', 'init']);
-cli('register', original, '--product', 'PayrollApp', '--version', version, '--publisher', 'Demo Software LLC', '--commit', randomBytes(4).toString('hex'));
+cli('register', original, '--key', publisherKey, '--product', 'PayrollApp', '--version', version, '--commit', randomBytes(4).toString('hex'));
 
 await step('2. A client downloads the original and verifies it');
 await copyFile(original, download);
@@ -63,19 +74,28 @@ await step('3. Supply-chain attack: someone changes one byte of the download');
 await appendFile(download, 'X');
 cli('verify', download);
 
-await step('4. The publisher finds a vulnerability and revokes the release (new TAR version)');
-cli('revoke', original, '--reason', 'Critical vulnerability found, upgrade to the next release');
+await step('4. Impersonation: an attacker with Registry access registers a backdoored build as "Demo Software LLC"');
+const fake = join(out, `payroll-${version}-hotfix.zip`);
+await writeFile(fake, randomBytes(200_000));
+const attackerKeys = join(out, 'attacker');
+run(process.execPath, ['src/cli.js', 'keygen', '--publisher', 'Demo Software LLC', '--domain', pubDomain, '--out', attackerKeys]);
+cli('register', fake, '--key', join(attackerKeys, `${pubDomain.replace(':', '_')}.key.json`), '--product', 'PayrollApp', '--version', `${version}-hotfix`);
+cli('verify', fake);
+
+await step('5. The publisher finds a vulnerability and revokes the release (new, signed TAR version)');
+cli('revoke', original, '--key', publisherKey, '--reason', 'Critical vulnerability found, upgrade to the next release');
 cli('verify', original);
 
-await step('5. Insider attack: someone edits the Registry database to hide the revocation');
+await step('6. Insider attack: someone edits the Registry database to hide the revocation');
 const sha = await sha256Hex(await readFile(original));
 const record = dockerSh(`grep -l '"sha256":"${sha}"' /data/*.json | xargs grep -l '"status":"revoked"'`);
 dockerSh(`cp ${record} /tmp/rp-backup.json && sed -i 's/"status":"revoked"/"status":"active"/' ${record}`);
 console.log(`   Edited ${record}: status revoked → active`);
 cli('verify', original);
 
-await step('6. Restore the Registry file (end of demo)');
+await step('7. Restore the Registry file (end of demo)');
 dockerSh(`cp /tmp/rp-backup.json ${record}`);
 cli('history', original);
 console.log(`\nVerify page: http://localhost:3000/?sha256=${sha}&name=${file}`);
 rl.close();
+sites?.kill();

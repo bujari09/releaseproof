@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // ReleaseProof CLI: register, verify and revoke software releases on the Compellio Registry API.
-import { readFile, stat } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { readFile, stat, writeFile, mkdir } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   DEFAULTS, Registry, VERDICT, ensureProfile, registerRelease, revokeRelease, verifyRelease,
-  findReleaseIdsByHash, releaseHistory, sha256Hex, parseTarId,
+  findReleaseIdsByHash, releaseHistory, sha256Hex, parseTarId, generatePublisherKey, publisherDocUrl, PUBLISHER_DOC_PATH,
 } from './core.js';
 
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -16,17 +16,22 @@ const HELP = `
 ${bold('ReleaseProof')}: tamper-evident software releases on the Compellio Registry API
 
 Usage
+  releaseproof keygen   --publisher <org> --domain <domain> [--out <dir>]
   releaseproof init
-  releaseproof register <file> --product <name> --version <x.y.z> --publisher <org> [--commit <sha>] [--notes <text>]
-  releaseproof verify   <file> [--json]
-  releaseproof revoke   <file> --reason <text>
+  releaseproof register <file> --key <key file> --product <name> --version <x.y.z> [--commit <sha>] [--notes <text>]
+  releaseproof verify   <file> [--expect <domain>] [--json]
+  releaseproof revoke   <file> --key <key file> --reason <text>
   releaseproof history  <file>
 
 Options
+  --key <file>  Publisher signing key from keygen (env RP_KEY). Keep it secret.
   --api <url>   Registry API base   (default ${DEFAULTS.api}, env RP_API)
   --rpc <url>   Blockchain RPC URL  (default ${DEFAULTS.rpc}, env RP_RPC)
 
-Exit codes for verify: 0 verified, 2 revoked, 3 modified or unknown file, 4 tampered record.
+keygen writes a private key file and releaseproof.json. Publish releaseproof.json at
+https://<domain>${PUBLISHER_DOC_PATH}: verifiers fetch the publisher's public key from there.
+
+Exit codes for verify: 0 verified, 2 revoked, 3 modified or unknown file, 4 tampered record, 5 untrusted publisher.
 `;
 
 const { values: opt, positionals } = parseArgs({
@@ -34,6 +39,7 @@ const { values: opt, positionals } = parseArgs({
   options: {
     product: { type: 'string' }, version: { type: 'string' }, publisher: { type: 'string' },
     commit: { type: 'string' }, notes: { type: 'string' }, reason: { type: 'string' },
+    key: { type: 'string' }, domain: { type: 'string' }, out: { type: 'string' }, expect: { type: 'string' },
     api: { type: 'string' }, rpc: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   },
 });
@@ -49,10 +55,33 @@ async function hashFile(path) {
   return { fileName: basename(path), sha256: await sha256Hex(bytes), sizeBytes: info.size };
 }
 
+async function loadSigner() {
+  const path = opt.key ?? process.env.RP_KEY;
+  if (!path) throw new Error('Give the publisher signing key: --key <file> (create one with "releaseproof keygen")');
+  const signer = JSON.parse(await readFile(path, 'utf8'));
+  if (!signer.jwk?.d || !signer.kid || !signer.publisher || !signer.domain) throw new Error(`${path} is not a ReleaseProof signing key`);
+  return signer;
+}
+
 const row = (label, value) => console.log(`  ${dim(label.padEnd(10))} ${value}`);
 const contractLink = (id) => `${explorer}/address/${parseTarId(id).address}`;
 
 const commands = {
+  async keygen() {
+    if (!opt.publisher || !opt.domain) throw new Error('Give --publisher "<organisation>" and --domain <domain>');
+    const { signer, publicDoc } = await generatePublisherKey({ publisher: opt.publisher, domain: opt.domain });
+    const dir = opt.out ?? 'keys';
+    await mkdir(dir, { recursive: true });
+    const keyFile = join(dir, `${opt.domain.replace(/[^a-z0-9.-]/gi, '_')}.key.json`);
+    await writeFile(keyFile, JSON.stringify(signer, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    await writeFile(join(dir, 'releaseproof.json'), JSON.stringify(publicDoc, null, 2) + '\n');
+    console.log(bold(`\n${green('✔')} Publisher key created`));
+    row('Publisher', `${opt.publisher} · ${opt.domain}`);
+    row('Key id', signer.kid);
+    row('Private', `${keyFile}  (keep it secret, never commit it)`);
+    row('Public', `${join(dir, 'releaseproof.json')}  → publish at ${publisherDocUrl(opt.domain)}`);
+  },
+
   async init() {
     const { rootId, profileId } = await ensureProfile(reg);
     console.log(bold('\nReleaseProof profile ready'));
@@ -61,12 +90,14 @@ const commands = {
   },
 
   async register() {
+    const signer = await loadSigner();
     const f = await hashFile(file);
-    const tar = await registerRelease(reg, { ...f, product: opt.product, version: opt.version, publisher: opt.publisher, commit: opt.commit, notes: opt.notes });
-    console.log(bold(`\n${green('✔')} Release registered`));
+    const tar = await registerRelease(reg, { ...f, product: opt.product, version: opt.version, commit: opt.commit, notes: opt.notes }, signer);
+    console.log(bold(`\n${green('✔')} Release registered and signed`));
     row('File', f.fileName);
     row('SHA-256', f.sha256);
-    row('Release', `${tar.data.product} ${tar.data.version} · ${tar.data.publisher}`);
+    row('Release', `${tar.data.product} ${tar.data.version} · ${tar.data.publisher} (${tar.data.publisherDomain})`);
+    row('Signed', `key ${signer.kid}`);
     row('TAR id', tar.id);
     row('Checksum', tar.checksum);
     row('Contract', contractLink(tar.id));
@@ -74,7 +105,7 @@ const commands = {
 
   async verify() {
     const f = await hashFile(file);
-    const r = await verifyRelease({ reg, rpc, sha256: f.sha256, fileName: f.fileName });
+    const r = await verifyRelease({ reg, rpc, sha256: f.sha256, fileName: f.fileName, expectDomain: opt.expect });
     if (opt.json) {
       console.log(JSON.stringify(r, null, 2));
     } else {
@@ -84,7 +115,7 @@ const commands = {
       if (r.tar) row('TAR id', `${r.tar.id} (version ${r.tar.version})`);
       if (r.integrity) {
         console.log();
-        for (const c of r.integrity.checks) console.log(`  ${c.ok ? green('✔') : red('✘')} ${c.label}`);
+        for (const c of [...r.integrity.checks, ...r.publisher.checks]) console.log(`  ${c.ok ? green('✔') : red('✘')} ${c.label}`);
         console.log(`  ${r.tar.data.status === 'revoked' ? yellow('⚠') : green('✔')} Status: ${r.tar.data.status}`);
       }
       const banner = {
@@ -93,20 +124,22 @@ const commands = {
         [VERDICT.TAMPERED_FILE]: red(bold('✘ MODIFIED FILE')),
         [VERDICT.UNKNOWN]: red(bold('✘ UNKNOWN FILE')),
         [VERDICT.TAMPERED_RECORD]: red(bold('✘ TAMPERED RECORD')),
+        [VERDICT.UNTRUSTED_PUBLISHER]: red(bold('✘ UNTRUSTED PUBLISHER')),
       }[r.verdict];
       console.log(`\n  ${banner}  ${r.message}\n`);
     }
-    process.exitCode = { VERIFIED: 0, REVOKED: 2, TAMPERED_FILE: 3, UNKNOWN: 3, TAMPERED_RECORD: 4 }[r.verdict];
+    process.exitCode = { VERIFIED: 0, REVOKED: 2, TAMPERED_FILE: 3, UNKNOWN: 3, TAMPERED_RECORD: 4, UNTRUSTED_PUBLISHER: 5 }[r.verdict];
   },
 
   async revoke() {
     if (!opt.reason) throw new Error('Give --reason "<why this release is revoked>"');
+    const signer = await loadSigner();
     const f = await hashFile(file);
-    const tar = await revokeRelease(reg, f.sha256, opt.reason);
+    const tar = await revokeRelease(reg, f.sha256, opt.reason, signer);
     console.log(bold(`\n${yellow('⛔')} Release revoked`));
     row('Release', `${tar.data.product} ${tar.data.version}`);
     row('TAR id', tar.id);
-    row('Version', `${tar.version} (earlier versions stay readable)`);
+    row('Version', `${tar.version} (earlier versions stay readable), signed with key ${signer.kid}`);
     row('Reason', tar.data.revokedReason);
   },
 

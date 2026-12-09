@@ -28,7 +28,7 @@
   #verdict p { margin: 6px 0 0; }
   .VERIFIED { border-color: var(--ok); background: var(--ok-bg); color: var(--ok); }
   .REVOKED { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
-  .TAMPERED_FILE, .UNKNOWN, .TAMPERED_RECORD, .ERROR { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
+  .TAMPERED_FILE, .UNKNOWN, .TAMPERED_RECORD, .UNTRUSTED_PUBLISHER, .ERROR { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
   #verdict p { color: var(--ink); }
   table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
   td, th { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -70,7 +70,7 @@
     <table><tbody id="file-rows"></tbody></table>
 
     <div id="checks-block" class="hidden">
-      <h2>Checks against the blockchain</h2>
+      <h2>Checks against the blockchain and the publisher</h2>
       <ul class="checks" id="checks"></ul>
     </div>
 

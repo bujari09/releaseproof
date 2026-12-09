@@ -1,0 +1,55 @@
+#!/usr/bin/env node
+// Local stand-ins for the publishers' websites. Each serves its public key at
+// http://localhost:<port>/.well-known/releaseproof.json, as a real publisher would on https://<its domain>.
+// Signing keys are created on first run in demo/keys/ (git-ignored).
+import { createServer } from 'node:http';
+import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { generatePublisherKey, PUBLISHER_DOC_PATH } from '../src/core.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const KEYS_DIR = join(here, 'keys');
+
+export const PUBLISHERS = [
+  { publisher: 'Demo Software LLC', domain: 'localhost:4001' },
+  { publisher: 'Example IT LLC', domain: 'localhost:4002' },
+];
+
+const slug = (domain) => domain.replace(/[^a-z0-9.-]/gi, '_');
+export const keyFile = (domain) => join(KEYS_DIR, `${slug(domain)}.key.json`);
+const docFile = (domain) => join(KEYS_DIR, `${slug(domain)}.releaseproof.json`);
+
+export async function ensureKeys() {
+  await mkdir(KEYS_DIR, { recursive: true });
+  for (const p of PUBLISHERS) {
+    const exists = await access(keyFile(p.domain)).then(() => true, () => false);
+    if (exists) continue;
+    const { signer, publicDoc } = await generatePublisherKey(p);
+    await writeFile(keyFile(p.domain), JSON.stringify(signer, null, 2) + '\n', { mode: 0o600 });
+    await writeFile(docFile(p.domain), JSON.stringify(publicDoc, null, 2) + '\n');
+  }
+}
+
+export async function startPublisherSites({ quiet = false } = {}) {
+  await ensureKeys();
+  const servers = [];
+  for (const p of PUBLISHERS) {
+    const port = Number(p.domain.split(':')[1]);
+    const server = createServer(async (req, res) => {
+      if (new URL(req.url, 'http://x').pathname !== PUBLISHER_DOC_PATH) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
+        return;
+      }
+      // The verify page runs in the browser on another origin, so the key file allows cross-origin reads.
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' })
+        .end(await readFile(docFile(p.domain)));
+    });
+    await new Promise((resolve, reject) => server.once('error', reject).listen(port, resolve));
+    servers.push(server);
+    if (!quiet) console.log(`${p.publisher}: http://${p.domain}${PUBLISHER_DOC_PATH}`);
+  }
+  return servers;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await startPublisherSites();

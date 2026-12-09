@@ -29,12 +29,12 @@ export const ROOT_SCHEMA = {
   '@id': ROOT_SCHEMA_ID,
 };
 
-export const PROFILE_ID = 'urn:releaseproof:profile:software-release:v1';
+export const PROFILE_ID = 'urn:releaseproof:profile:software-release:v2';
 export const RECORD_TYPE = 'SoftwareRelease';
 
 const RECORD_FIELDS = [
   'type', 'product', 'version', 'fileName', 'sha256', 'sizeBytes', 'publisher', 'publisherDomain',
-  'releasedAt', 'status', 'commit', 'notes', 'revokedAt', 'revokedReason', 'signature',
+  'releasedAt', 'status', 'commit', 'notes', 'revokedAt', 'revokedReason', 'signature', 'sbom',
 ];
 
 // Function selectors of the TAR smart contract (ITAR interface).
@@ -256,7 +256,7 @@ export function profilePayload(rootId) {
     '@id': PROFILE_ID,
     'schema:title': 'ReleaseProof - Software Release profile',
     'schema:description':
-      'A tamper-evident record of one software release artefact: its SHA-256, size, product, version, publisher and status (active or revoked).',
+      'A tamper-evident record of one software release artefact: its SHA-256, size, product, version, publisher, SBOM and status (active or revoked), signed by the publisher.',
   };
 }
 
@@ -267,9 +267,25 @@ export async function ensureProfile(reg) {
   return { rootId: root.id, profileId: profile.id };
 }
 
+// ---------------------------------------------------------------- SBOM
+// The Software Bill of Materials the EU Cyber Resilience Act asks manufacturers to keep.
+// ReleaseProof anchors its SHA-256 in the signed release record, so a client can check the SBOM it was given.
+
+export function describeSbom(bytes) {
+  let doc;
+  try {
+    doc = JSON.parse(typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes));
+  } catch {
+    throw new Error('The SBOM must be a CycloneDX or SPDX JSON file');
+  }
+  if (doc?.bomFormat === 'CycloneDX') return { format: `CycloneDX ${doc.specVersion ?? ''}`.trim(), components: (doc.components ?? []).length };
+  if (typeof doc?.spdxVersion === 'string') return { format: doc.spdxVersion, components: (doc.packages ?? []).length };
+  throw new Error('The SBOM must be a CycloneDX or SPDX JSON file');
+}
+
 // ---------------------------------------------------------------- releases
 
-export function buildReleaseRecord({ profileId, fileName, sha256, sizeBytes, product, version, publisher, publisherDomain, commit, notes, releasedAt }) {
+export function buildReleaseRecord({ profileId, fileName, sha256, sizeBytes, product, version, publisher, publisherDomain, commit, notes, releasedAt, sbom }) {
   if (!product || !version || !publisher) throw new Error('product, version and publisher are required');
   return {
     '@context': profileId,
@@ -285,13 +301,16 @@ export function buildReleaseRecord({ profileId, fileName, sha256, sizeBytes, pro
     status: 'active',
     commit: commit || undefined,
     notes: notes || undefined,
+    sbom: sbom ? { fileName: sbom.fileName, sha256: sbom.sha256, format: sbom.format, components: sbom.components } : undefined,
   };
 }
 
-const uniqueIds = (hits) => [...new Set(hits.filter((t) => t?.data?.type === RECORD_TYPE).map((t) => t.id))];
+// The Registry's find also matches nested fields with the same name, so hits are filtered on the exact field.
+const uniqueIds = (hits, match = () => true) =>
+  [...new Set(hits.filter((t) => t?.data?.type === RECORD_TYPE && match(t.data)).map((t) => t.id))];
 
 export async function findReleaseIdsByHash(reg, sha256) {
-  return uniqueIds(await reg.find({ 'data.sha256': sha256 }));
+  return uniqueIds(await reg.find({ 'data.sha256': sha256 }), (d) => d.sha256 === sha256);
 }
 
 // With a signer, the record is signed with the publisher's key (publisher and domain come from the signer).
@@ -351,7 +370,7 @@ export async function checkRecordIntegrity(rpc, tar) {
 }
 
 // Verdict for one candidate record.
-async function judge(reg, rpc, id, resolvePublisher) {
+async function judge(reg, rpc, id, resolvePublisher, subject) {
   const tar = await reg.get(id);
   const integrity = await checkRecordIntegrity(rpc, tar);
   const publisher = await checkPublisher(tar.data, resolvePublisher);
@@ -365,10 +384,14 @@ async function judge(reg, rpc, id, resolvePublisher) {
     message = `This file is registered as ${d.product} ${d.version} by "${d.publisher}", but the record is not signed with a key that ${d.publisherDomain ?? 'the publisher'} publishes. Anyone can type a company name. Do not install it.`;
   } else if (d.status === 'revoked') {
     verdict = VERDICT.REVOKED;
-    message = `This is the original ${d.product} ${d.version}, but ${d.publisher} (${d.publisherDomain}) revoked it: ${d.revokedReason}`;
+    message = subject === 'sbom'
+      ? `This is the original SBOM of ${d.product} ${d.version}, but ${d.publisher} (${d.publisherDomain}) revoked that release: ${d.revokedReason}`
+      : `This is the original ${d.product} ${d.version}, but ${d.publisher} (${d.publisherDomain}) revoked it: ${d.revokedReason}`;
   } else {
     verdict = VERDICT.VERIFIED;
-    message = `Original release: ${d.product} ${d.version}, signed by ${d.publisher} (${d.publisherDomain}).`;
+    message = subject === 'sbom'
+      ? `Original SBOM of ${d.product} ${d.version} (${d.sbom.format}, ${d.sbom.components} components), signed by ${d.publisher} (${d.publisherDomain}).`
+      : `Original release: ${d.product} ${d.version}, signed by ${d.publisher} (${d.publisherDomain}).`;
   }
   return { verdict, message, tar, integrity, publisher };
 }
@@ -376,12 +399,20 @@ async function judge(reg, rpc, id, resolvePublisher) {
 // Full verification of a file, given its SHA-256 (and optionally its file name).
 // expectDomain: optional, the publisher domain the user expects (e.g. from the vendor contract).
 export async function verifyRelease({ reg, rpc, sha256, fileName, resolvePublisher = fetchPublisherDoc, expectDomain }) {
-  const result = { sha256, fileName, verdict: null, tar: null, integrity: null, publisher: null, message: '' };
+  const result = { sha256, fileName, subject: 'release', verdict: null, tar: null, integrity: null, publisher: null, message: '' };
 
   let ids = await findReleaseIdsByHash(reg, sha256);
   if (!ids.length) {
+    // The file may be the SBOM of a release.
+    ids = uniqueIds(await reg.find({ 'data.sbom.sha256': sha256 }), (d) => d.sbom?.sha256 === sha256);
+    if (ids.length) result.subject = 'sbom';
+  }
+  if (!ids.length) {
     // Same file name registered with another hash: the file was modified.
-    const byName = fileName ? uniqueIds(await reg.find({ 'data.fileName': fileName })) : [];
+    const byName = fileName
+      ? uniqueIds([...await reg.find({ 'data.fileName': fileName }), ...await reg.find({ 'data.sbom.fileName': fileName })],
+        (d) => d.fileName === fileName || d.sbom?.fileName === fileName)
+      : [];
     if (byName.length) {
       result.tar = await reg.get(byName[0]);
       result.verdict = VERDICT.TAMPERED_FILE;
@@ -397,7 +428,7 @@ export async function verifyRelease({ reg, rpc, sha256, fileName, resolvePublish
   ids = ids.slice(0, 10);
   const judged = [];
   for (const id of ids) {
-    const j = await judge(reg, rpc, id, resolvePublisher);
+    const j = await judge(reg, rpc, id, resolvePublisher, result.subject);
     if (expectDomain && j.publisher.ok && j.tar.data.publisherDomain !== expectDomain) {
       j.publisher.ok = false;
       j.publisher.checks.push({ ok: false, label: `Expected publisher ${expectDomain}, but the record is signed by ${j.tar.data.publisherDomain}` });

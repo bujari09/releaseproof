@@ -68,11 +68,14 @@ async function verifyHash(sha256, fileName, size) {
 
   if (r.tar) {
     const d = r.tar.data;
+    if (r.subject === 'sbom') $('file-rows').innerHTML += rows([['Is SBOM of', `${d.product} ${d.version} (${d.fileName})`]]);
     $('record-rows').innerHTML = rows([
       ['Product', `${d.product} ${d.version}`],
       ['Publisher', d.publisherDomain ? `${d.publisher} (${d.publisherDomain})` : d.publisher],
       ['Signed with', d.signature && `key ${d.signature.kid} (${d.signature.alg})`],
-      ['File name', d.fileName],
+      ['Release file', d.fileName],
+      ['SBOM', d.sbom && `${d.sbom.fileName} · ${d.sbom.format} · ${d.sbom.components} components
+SHA-256 ${d.sbom.sha256}`],
       ['Registered SHA-256', d.sha256],
       ['Released', d.releasedAt],
       ['Commit', d.commit],

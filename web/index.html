@@ -33,7 +33,7 @@
   table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
   td, th { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { width: 150px; color: var(--muted); font-weight: 500; }
-  td.mono, .mono { font-family: var(--mono); font-size: 13px; word-break: break-all; }
+  td.mono, .mono { font-family: var(--mono); font-size: 13px; word-break: break-all; white-space: pre-line; }
   ul.checks { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); }
   ul.checks li { padding: 9px 12px; border-bottom: 1px solid var(--line); }
   ul.checks li:last-child, tr:last-child td, tr:last-child th { border-bottom: 0; }
@@ -56,7 +56,7 @@
 
   <label id="drop">
     <input id="file" type="file" hidden>
-    <strong>Drop a release file here</strong>
+    <strong>Drop a release file or its SBOM here</strong>
     <span>or click to choose one. The file never leaves your computer: only its SHA-256 is checked.</span>
   </label>
 

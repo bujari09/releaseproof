@@ -8,10 +8,20 @@ A client who downloads a software release cannot easily tell whether the file is
 | Scenario | What ReleaseProof shows |
 |---|---|
 | Original download | ✔ **VERIFIED** |
+| The release's SBOM, as the client received it | ✔ **VERIFIED** as the original SBOM of that release, or ✘ **MODIFIED FILE** |
 | File changed by even one byte | ✘ **MODIFIED FILE** |
 | Publisher revoked the release | ⛔ **REVOKED**, with the reason |
 | Someone with Registry access registers a backdoored build under the publisher's name | ✘ **UNTRUSTED PUBLISHER**, because it is not signed with a key the publisher's domain publishes |
 | Someone edits the Registry database (for example to hide a revocation) | ✘ **TAMPERED RECORD**, because the record no longer matches the on-chain checksum or the publisher's signature |
+
+## Why now: the EU Cyber Resilience Act
+
+The Cyber Resilience Act (Regulation (EU) 2024/2847) applies to software sold on the EU market. Its reporting obligations apply from 11 September 2026 and its main obligations from 11 December 2027. Among other things, manufacturers must:
+
+* draw up a **Software Bill of Materials** (SBOM) in a commonly used, machine-readable format (Annex I, Part II),
+* handle vulnerabilities and **distribute security updates securely** (Annex I, Part II).
+
+Kosovo IT companies that build software for EU clients will be asked for both. ReleaseProof gives them evidence a client can check on its own: every release, its SBOM and any revocation (with the CVE) are signed by the publisher and anchored on-chain through the Compellio Registry API.
 
 ## How it uses the Registry API
 
@@ -24,8 +34,8 @@ A client who downloads a software release cannot easily tell whether the file is
 ```
 
 * **Profile.** On first use ReleaseProof registers the root asset schema and a `SoftwareRelease` **TAR Profile**. Every release record points to that profile in its `@context`.
-* **Register.** `POST /api/v1/TAR` with the release record: product, version, file name, SHA-256, size, publisher, publisher domain, commit, `status: active`, and the publisher's signature.
-* **Find.** `POST /api/v1/TAR/find` with `{"data.sha256": …}`. The client needs only the file, not the TAR id.
+* **Register.** `POST /api/v1/TAR` with the release record: product, version, file name, SHA-256, size, publisher, publisher domain, commit, the SBOM's SHA-256, format and component count, `status: active`, and the publisher's signature.
+* **Find.** `POST /api/v1/TAR/find` with `{"data.sha256": …}`, or `{"data.sbom.sha256": …}` for an SBOM. The client needs only the file, not the TAR id.
 * **Revoke.** `PUT /api/v1/TAR/{id}` creates **version 2** with `status: revoked`, signed again by the publisher. Version 1 stays readable (`GET /api/v1/TAR/version/{id}:1`).
 * **Verify against the chain.** The client does not trust the Registry's answer alone. It computes `SHA-256(JCS(record))`, reads `getChecksum(version)` and `totalVersions()` from the TAR's smart contract over JSON-RPC, and checks that:
   1. the chain id matches the TAR id,
@@ -62,10 +72,11 @@ npm run registry:up
 # 2. Create the publisher key once, publish keys/releaseproof.json at
 #    https://my-company.example/.well-known/releaseproof.json, then register a release
 node src/cli.js keygen --publisher "My Company" --domain my-company.example
-node src/cli.js register path/to/app-1.0.0.zip --key keys/my-company.example.key.json --product MyApp --version 1.0.0
+node src/cli.js register path/to/app-1.0.0.zip --key keys/my-company.example.key.json --product MyApp --version 1.0.0   --sbom path/to/app-1.0.0.cdx.json      # optional: CycloneDX or SPDX JSON
 
-# 3. Verify a file (exit code 0 = verified)
+# 3. Verify a file or its SBOM (exit code 0 = verified)
 node src/cli.js verify path/to/app-1.0.0.zip
+node src/cli.js verify path/to/app-1.0.0.cdx.json
 
 # 4. Revoke it, and see its history
 node src/cli.js revoke  path/to/app-1.0.0.zip --key keys/my-company.example.key.json --reason "CVE-2026-0001, upgrade to 1.0.1"

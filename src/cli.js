@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   DEFAULTS, Registry, VERDICT, ensureProfile, registerRelease, revokeRelease, verifyRelease,
-  findReleaseIdsByHash, releaseHistory, sha256Hex, parseTarId, generatePublisherKey, publisherDocUrl, PUBLISHER_DOC_PATH,
+  findReleaseIdsByHash, releaseHistory, sha256Hex, parseTarId, generatePublisherKey, describeSbom, publisherDocUrl, PUBLISHER_DOC_PATH,
 } from './core.js';
 
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -18,8 +18,8 @@ ${bold('ReleaseProof')}: tamper-evident software releases on the Compellio Regis
 Usage
   releaseproof keygen   --publisher <org> --domain <domain> [--out <dir>]
   releaseproof init
-  releaseproof register <file> --key <key file> --product <name> --version <x.y.z> [--commit <sha>] [--notes <text>]
-  releaseproof verify   <file> [--expect <domain>] [--json]
+  releaseproof register <file> --key <key file> --product <name> --version <x.y.z> [--sbom <file>] [--commit <sha>] [--notes <text>]
+  releaseproof verify   <file or its SBOM> [--expect <domain>] [--json]
   releaseproof revoke   <file> --key <key file> --reason <text>
   releaseproof history  <file>
 
@@ -39,7 +39,7 @@ const { values: opt, positionals } = parseArgs({
   options: {
     product: { type: 'string' }, version: { type: 'string' }, publisher: { type: 'string' },
     commit: { type: 'string' }, notes: { type: 'string' }, reason: { type: 'string' },
-    key: { type: 'string' }, domain: { type: 'string' }, out: { type: 'string' }, expect: { type: 'string' },
+    key: { type: 'string' }, sbom: { type: 'string' }, domain: { type: 'string' }, out: { type: 'string' }, expect: { type: 'string' },
     api: { type: 'string' }, rpc: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   },
 });
@@ -92,11 +92,14 @@ const commands = {
   async register() {
     const signer = await loadSigner();
     const f = await hashFile(file);
-    const tar = await registerRelease(reg, { ...f, product: opt.product, version: opt.version, commit: opt.commit, notes: opt.notes }, signer);
+    let sbom;
+    if (opt.sbom) sbom = { ...(await hashFile(opt.sbom)), ...describeSbom(await readFile(opt.sbom)) };
+    const tar = await registerRelease(reg, { ...f, sbom, product: opt.product, version: opt.version, commit: opt.commit, notes: opt.notes }, signer);
     console.log(bold(`\n${green('✔')} Release registered and signed`));
     row('File', f.fileName);
     row('SHA-256', f.sha256);
     row('Release', `${tar.data.product} ${tar.data.version} · ${tar.data.publisher} (${tar.data.publisherDomain})`);
+    if (sbom) row('SBOM', `${sbom.fileName} · ${sbom.format} · ${sbom.components} components · ${sbom.sha256.slice(0, 16)}…`);
     row('Signed', `key ${signer.kid}`);
     row('TAR id', tar.id);
     row('Checksum', tar.checksum);
@@ -112,6 +115,7 @@ const commands = {
       console.log(bold('\nReleaseProof · verify'));
       row('File', f.fileName);
       row('SHA-256', f.sha256);
+      if (r.subject === 'sbom') row('Is SBOM of', `${r.tar.data.product} ${r.tar.data.version} (${r.tar.data.fileName})`);
       if (r.tar) row('TAR id', `${r.tar.id} (version ${r.tar.version})`);
       if (r.integrity) {
         console.log();

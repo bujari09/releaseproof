@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULTS, Registry, VERDICT, canonicalize, sha256Hex, parseTarId, buildReleaseRecord,
-  registerRelease, revokeRelease, verifyRelease, generatePublisherKey, signRecord, checkPublisher, publisherDocUrl,
+  registerRelease, revokeRelease, verifyRelease, generatePublisherKey, signRecord, checkPublisher, publisherDocUrl, describeSbom,
 } from '../src/core.js';
 
 test('canonicalize sorts keys recursively and drops undefined (RFC 8785 subset)', () => {
@@ -55,6 +55,13 @@ test('publisher signature: valid, altered record, foreign key, wrong name, unsig
   assert.equal((await checkPublisher({ ...signed, publisherDomain: 'gone.example' }, resolve)).ok, false, 'key file unreachable');
 });
 
+test('describeSbom reads CycloneDX and SPDX JSON', () => {
+  assert.deepEqual(describeSbom(JSON.stringify({ bomFormat: 'CycloneDX', specVersion: '1.5', components: [{}, {}] })), { format: 'CycloneDX 1.5', components: 2 });
+  assert.deepEqual(describeSbom(JSON.stringify({ spdxVersion: 'SPDX-2.3', packages: [{}] })), { format: 'SPDX-2.3', components: 1 });
+  assert.throws(() => describeSbom('{"hello":1}'));
+  assert.throws(() => describeSbom('not json'));
+});
+
 // End-to-end against a running Registry (docker compose up -d). Skipped when it is not running.
 const reg = new Registry(process.env.RP_API ?? DEFAULTS.api);
 const registryUp = await reg.find({ 'data.type': '__ping__' }).then(() => true, () => false);
@@ -68,11 +75,19 @@ test('register, verify, detect a modified file, impersonation, revoke', { skip: 
   const sha256 = await sha256Hex(content);
   const fileName = `test-${sha256.slice(0, 8)}.bin`;
 
-  await registerRelease(reg, { fileName, sha256, sizeBytes: content.length, product: 'TestApp', version: '0.0.1' }, signer);
+  const sbomText = JSON.stringify({ bomFormat: 'CycloneDX', specVersion: '1.5', components: [{ name: content }] });
+  const sbom = { fileName: `${fileName}.cdx.json`, sha256: await sha256Hex(sbomText), ...describeSbom(sbomText) };
+  await registerRelease(reg, { fileName, sha256, sizeBytes: content.length, product: 'TestApp', version: '0.0.1', sbom }, signer);
   await assert.rejects(registerRelease(reg, { fileName, sha256, sizeBytes: 1, product: 'TestApp', version: '0.0.1' }, signer), /already registered/);
 
   assert.equal((await verifyRelease({ reg, rpc, sha256, fileName, resolvePublisher })).verdict, VERDICT.VERIFIED);
   assert.equal((await verifyRelease({ reg, rpc, sha256, fileName, resolvePublisher, expectDomain: 'other.example' })).verdict, VERDICT.UNTRUSTED_PUBLISHER);
+
+  const bySbom = await verifyRelease({ reg, rpc, sha256: sbom.sha256, fileName: sbom.fileName, resolvePublisher });
+  assert.equal(bySbom.verdict, VERDICT.VERIFIED);
+  assert.equal(bySbom.subject, 'sbom');
+  const editedSbom = await verifyRelease({ reg, rpc, sha256: await sha256Hex(sbomText + ' '), fileName: sbom.fileName, resolvePublisher });
+  assert.equal(editedSbom.verdict, VERDICT.TAMPERED_FILE);
 
   const modified = await sha256Hex(content + 'X');
   assert.equal((await verifyRelease({ reg, rpc, sha256: modified, fileName, resolvePublisher })).verdict, VERDICT.TAMPERED_FILE);

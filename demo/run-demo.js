@@ -61,14 +61,24 @@ await mkdir(join(out, 'download'), { recursive: true });
 const original = join(out, file);
 const download = join(out, 'download', file);
 await writeFile(original, randomBytes(200_000));
+// CycloneDX SBOM of the release: what the EU Cyber Resilience Act asks the manufacturer to keep.
+const sbomFile = join(out, `payroll-${version}.cdx.json`);
+await writeFile(sbomFile, JSON.stringify({
+  bomFormat: 'CycloneDX', specVersion: '1.5', version: 1,
+  metadata: { component: { type: 'application', name: 'PayrollApp', version }, supplier: { name: 'Demo Software LLC' } },
+  components: [
+    ['express', '4.21.2'], ['pg', '8.13.1'], ['jsonwebtoken', '9.0.2'], ['pdfkit', '0.15.1'], ['dayjs', '1.11.13'],
+  ].map(([name, v]) => ({ type: 'library', name, version: v, purl: `pkg:npm/${name}@${v}` })),
+}, null, 2));
 
 await step(`1. The publisher registers release ${version} (one TAR, anchored on-chain)`);
 run(process.execPath, ['src/cli.js', 'init']);
-cli('register', original, '--key', publisherKey, '--product', 'PayrollApp', '--version', version, '--commit', randomBytes(4).toString('hex'));
+cli('register', original, '--key', publisherKey, '--sbom', sbomFile, '--product', 'PayrollApp', '--version', version, '--commit', randomBytes(4).toString('hex'));
 
-await step('2. A client downloads the original and verifies it');
+await step('2. A client downloads the original and its SBOM, and verifies both');
 await copyFile(original, download);
 cli('verify', download);
+cli('verify', sbomFile);
 
 await step('3. Supply-chain attack: someone changes one byte of the download');
 await appendFile(download, 'X');

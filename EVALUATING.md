@@ -106,7 +106,7 @@ curl -s -X POST http://127.0.0.1:8545 -H 'Content-Type: application/json' \
 | 21 | **Install gate** (bash and PowerShell): installs only a VERIFIED file | `bash install-gate/verify-install.sh --expect localhost:4002 demo/files/exampleapp-1.2.0.zip -- echo INSTALLED` | `… was NOT installed (verify exit code 2).` With `exampleapp-1.2.1.zip`: `… is verified, installing.` and `INSTALLED`. PowerShell: `.\install-gate\Verify-Install.ps1 -File .\demo\files\payroll-2.5.1.zip -Expect localhost:4001 -Install { Write-Host INSTALLED }` → `NOT installed (verify exit code 5)`. |
 | 22 | **GitHub Action** that signs and registers each release with its SBOM; CI on every push | [Actions](https://github.com/bujari09/releaseproof/actions/workflows/ci.yml), job `action-and-install-gate` | `uses: ./` registers a release; the install gate refuses it (exit 5) until `approve` runs, then installs it; `revoke --share-cti`, `cti-feed --blocklist`, and the gate refuses the revoked file (exit 2). |
 | 23 | **56 unit and end-to-end tests** | `npm test` (about 40 seconds with the Registry running) | `ℹ tests 56`, `ℹ pass 56`, `ℹ fail 0`. Without Docker, the end-to-end tests skip and the rest still run. |
-| 24 | **Threat model** | [docs/threat-model.md](docs/threat-model.md) | 17 attacks, each with the check that catches it and an automated test. |
+| 24 | **Threat model** | [docs/threat-model.md](docs/threat-model.md) | 17 attacks, each with the check that catches it, and a table that names the tests for each one. `node --test --test-name-pattern="look-alike" test/` runs a single one. |
 
 ### Cost per release (report, section 2: "Cost per release, measured")
 

@@ -5,7 +5,7 @@
 **Tamper-evident software releases on the Compellio Registry API.**
 BlockJump Open Innovation Challenges 2026 · Challenge 3 · Cybersecurity
 
-**Demo video (1:50):** https://youtu.be/vtDh_6UTAkM
+**Demo video (1:50):** https://youtu.be/vtDh_6UTAkM · **Evaluating it:** [EVALUATING.md](EVALUATING.md) maps every claim in the PoC report to a command and its expected result (about five minutes after setup).
 
 A client who downloads a software release cannot easily tell whether the file is the one the publisher built. A checksum on the download page does not help when an attacker can change both the file and the page. ReleaseProof registers every release as a **TAR** (Tokenised Asset Record) on the Compellio Registry API, so its SHA-256 is anchored in a smart contract that nobody can quietly change.
 
@@ -223,6 +223,8 @@ Measured on the local chain from the transaction receipts (`eth_getTransactionRe
 | `register` | deploys the release's TAR contract | 1,451,340 | 8,882 bytes |
 | `approve`, `revoke` | adds a version (checksum) to that contract | 100,020 | 36 bytes |
 
+`node demo/measure-gas.js` reads the same receipts from the local chain after `npm run seed` or `npm run demo`.
+
 With [Etherlink's published fees](https://docs.etherlink.com/network/fees) (execution at the 1 gwei minimum base fee, plus an inclusion fee of 0.000004 XTZ × (150 + data bytes)), that is about **0.038 XTZ per release** and **0.0008 XTZ per approval or revocation**: under one US cent at about $0.21 per XTZ (December 2026). A product line with a weekly release and its approval costs about 2 XTZ a year on-chain.
 
 ## Project layout
@@ -236,6 +238,8 @@ server.js            Static server for the verify page
 demo/run-demo.js     Scripted demo of the five scenarios
 demo/seed.js         Demo releases for the verify page
 demo/publishers.js   Local stand-ins for the publishers' websites (key files)
+demo/measure-gas.js  Gas and transaction size of every Registry transaction on the local chain
+EVALUATING.md        Every claim of the PoC report, with the command that shows it
 action.yml           GitHub Action: sign and register a release from CI
 install-gate/        Verify before install (bash and PowerShell)
 test/                Unit, verifier and end-to-end tests

@@ -65,6 +65,8 @@ test('describeSbom reads CycloneDX and SPDX JSON', () => {
 // End-to-end against a running Registry (docker compose up -d). Skipped when it is not running.
 const reg = new Registry(process.env.RP_API ?? DEFAULTS.api);
 const registryUp = await reg.find({ 'data.type': '__ping__' }).then(() => true, () => false);
+// CI sets RP_REQUIRE_REGISTRY so that a Registry that failed to start fails the run instead of skipping the test.
+if (process.env.RP_REQUIRE_REGISTRY && !registryUp) throw new Error(`Registry API is not reachable at ${process.env.RP_API ?? DEFAULTS.api}`);
 
 test('register, verify, detect a modified file, impersonation, revoke', { skip: !registryUp && 'Registry is not running' }, async () => {
   const rpc = process.env.RP_RPC ?? DEFAULTS.rpc;

@@ -1,5 +1,7 @@
 # ReleaseProof
 
+[![ci](https://github.com/bujari09/releaseproof/actions/workflows/ci.yml/badge.svg)](https://github.com/bujari09/releaseproof/actions/workflows/ci.yml)
+
 **Tamper-evident software releases on the Compellio Registry API.**
 BlockJump Open Innovation Challenges 2026 · Challenge 3 · Cybersecurity
 

@@ -1,0 +1,44 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Start the Compellio Registry API and a local chain
+        run: docker compose -f registry/docker-compose.yml up -d registry-api ethereum
+
+      - name: Wait for the Registry API
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf -X POST http://localhost:6060/api/v1/TAR/find \
+                 -H 'Content-Type: application/json' -d '{"data.type":"__ping__"}' > /dev/null; then
+              echo "Registry is up"; exit 0
+            fi
+            sleep 2
+          done
+          docker compose -f registry/docker-compose.yml logs registry-api
+          exit 1
+
+      - name: Unit and end-to-end tests (real Registry API and chain)
+        run: npm test
+        env:
+          RP_REQUIRE_REGISTRY: '1'
+
+      - name: Registry logs on failure
+        if: failure()
+        run: docker compose -f registry/docker-compose.yml logs
+
+      - name: Stop
+        if: always()
+        run: docker compose -f registry/docker-compose.yml down -v

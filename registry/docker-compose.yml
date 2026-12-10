@@ -1,7 +1,7 @@
 name: dcap-web-example
 services:
   registry-api:
-    image: ghcr.io/compellio/dcap-web:latest
+    image: ghcr.io/compellio/dcap-web:v0.0.9
     depends_on: [ ethereum ]
     ports:
       - "6060:8080"

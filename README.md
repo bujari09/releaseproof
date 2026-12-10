@@ -214,6 +214,17 @@ install-gate/verify-install.sh --expect payroll-vendor.example payroll-2.6.0.zip
 
 To use a public testnet such as Etherlink Shadownet, change `DCAP__PrivateKey`, `DCAP__BlockchainUrl` and `DCAP__BlockchainId` in `registry/docker-compose.yml`, and set `RP_RPC` to the same RPC URL. Use a new wallet with only faucet funds, and keep its key out of Git (use an environment variable or an ignored `.env` file). The key in the compose file is a public Anvil test key: use it only on the local chain.
 
+### Cost per release
+
+Measured on the local chain from the transaction receipts (`eth_getTransactionReceipt`, `gasUsed`) while running `register`, `approve` and `revoke`:
+
+| Operation | What the Registry does on-chain | Gas | Transaction data |
+|---|---|---|---|
+| `register` | deploys the release's TAR contract | 1,451,340 | 8,882 bytes |
+| `approve`, `revoke` | adds a version (checksum) to that contract | 100,020 | 36 bytes |
+
+With [Etherlink's published fees](https://docs.etherlink.com/network/fees) (execution at the 1 gwei minimum base fee, plus an inclusion fee of 0.000004 XTZ × (150 + data bytes)), that is about **0.038 XTZ per release** and **0.0008 XTZ per approval or revocation**: under one US cent at about $0.21 per XTZ (December 2026). A product line with a weekly release and its approval costs about 2 XTZ a year on-chain.
+
 ## Project layout
 
 ```

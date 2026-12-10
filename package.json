@@ -1,6 +1,6 @@
 {
   "name": "releaseproof",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Tamper-evident software releases on the Compellio Registry API",
   "type": "module",
   "bin": { "releaseproof": "src/cli.js" },

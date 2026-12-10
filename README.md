@@ -3,6 +3,8 @@
 **Tamper-evident software releases on the Compellio Registry API.**
 BlockJump Open Innovation Challenges 2026 · Challenge 3 · Cybersecurity
 
+**Demo video (1:50):** https://youtu.be/vtDh_6UTAkM
+
 A client who downloads a software release cannot easily tell whether the file is the one the publisher built. A checksum on the download page does not help when an attacker can change both the file and the page. ReleaseProof registers every release as a **TAR** (Tokenised Asset Record) on the Compellio Registry API, so its SHA-256 is anchored in a smart contract that nobody can quietly change.
 
 | Scenario | What ReleaseProof shows |

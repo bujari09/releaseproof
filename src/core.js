@@ -369,13 +369,25 @@ export async function checkRecordIntegrity(rpc, tar) {
   return { ok: checks.every((c) => c.ok), checks, local, api, chain };
 }
 
+// The most recent earlier version of a TAR that is a revocation anchored on-chain and signed by the publisher.
+async function earlierRevocation(reg, rpc, tar, resolvePublisher) {
+  for (let v = tar.version - 1; v >= 1; v--) {
+    const old = await reg.getVersion(tar.id, v);
+    if (old?.data?.status !== 'revoked') continue;
+    const chain = await readChain(rpc, tar.id, v);
+    if (chain.checksum !== await sha256Hex(canonicalize(old.data))) continue;
+    if ((await checkPublisher(old.data, resolvePublisher)).ok && old.data.publisherDomain === tar.data.publisherDomain) return old;
+  }
+  return null;
+}
+
 // Verdict for one candidate record.
 async function judge(reg, rpc, id, resolvePublisher, subject) {
   const tar = await reg.get(id);
   const integrity = await checkRecordIntegrity(rpc, tar);
   const publisher = await checkPublisher(tar.data, resolvePublisher);
   const d = tar.data;
-  let verdict, message;
+  let verdict, message, revocation;
   if (!integrity.ok) {
     verdict = VERDICT.TAMPERED_RECORD;
     message = 'The Registry record does not match what the blockchain anchored. The record itself has been altered. Do not trust it.';
@@ -387,6 +399,14 @@ async function judge(reg, rpc, id, resolvePublisher, subject) {
     message = subject === 'sbom'
       ? `This is the original SBOM of ${d.product} ${d.version}, but ${d.publisher} (${d.publisherDomain}) revoked that release: ${d.revokedReason}`
       : `This is the original ${d.product} ${d.version}, but ${d.publisher} (${d.publisherDomain}) revoked it: ${d.revokedReason}`;
+  } else if ((revocation = await earlierRevocation(reg, rpc, tar, resolvePublisher))) {
+    // A signed revocation is final: a later active version of the same TAR does not undo it.
+    const r = revocation.data;
+    verdict = VERDICT.REVOKED;
+    integrity.checks.push({ ok: true, label: `Version ${revocation.version} on-chain is a revocation signed by ${r.publisherDomain}: a revocation is final` });
+    message = subject === 'sbom'
+      ? `This is the original SBOM of ${d.product} ${d.version}, but ${r.publisher} (${r.publisherDomain}) revoked that release in version ${revocation.version}: ${r.revokedReason}`
+      : `This is the original ${d.product} ${d.version}, but ${r.publisher} (${r.publisherDomain}) revoked it in version ${revocation.version}: ${r.revokedReason}`;
   } else {
     verdict = VERDICT.VERIFIED;
     message = subject === 'sbom'

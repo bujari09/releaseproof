@@ -105,4 +105,17 @@ test('register, verify, detect a modified file, impersonation, revoke', { skip: 
   const revoked = await verifyRelease({ reg, rpc, sha256, fileName, resolvePublisher });
   assert.equal(revoked.verdict, VERDICT.REVOKED);
   assert.equal(revoked.tar.version, 2);
+
+  // A Registry that serves the old, active version 1 is caught by the real chain, which holds version 2.
+  const rolledBack = Object.assign(Object.create(reg), { get: (id) => reg.getVersion(id, 1) });
+  const hidden = await verifyRelease({ reg: rolledBack, rpc, sha256, fileName, resolvePublisher });
+  assert.equal(hidden.verdict, VERDICT.TAMPERED_RECORD);
+  assert.match(hidden.integrity.checks.find((c) => !c.ok).label, /a newer version is being hidden/);
+
+  // A signed revocation is final, also when the active record of version 1 is submitted again as version 3.
+  const tarId = revoked.tar.id;
+  await reg.update(tarId, (await reg.getVersion(tarId, 1)).data);
+  const after = await verifyRelease({ reg, rpc, sha256, fileName, resolvePublisher });
+  assert.equal(after.tar.version, 3);
+  assert.equal(after.verdict, VERDICT.REVOKED);
 });

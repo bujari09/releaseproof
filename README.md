@@ -121,6 +121,8 @@ Step 4 plays an attacker who registers a backdoored build as "Demo Software LLC"
 npm test     # unit tests, plus an end-to-end test when the Registry is running
 ```
 
+`test/verify.test.js` runs every verdict and attack from the [threat model](docs/threat-model.md) against an in-memory Registry and a stand-in chain, with no Docker. `test/core.test.js` runs the end-to-end flow against the real Registry API and chain. GitHub Actions runs both on every push.
+
 ### Verify exit codes
 
 `0` verified · `2` revoked · `3` modified or unknown file · `4` tampered record · `5` untrusted publisher · `1` error. A CI pipeline or an installer can use them to block an unverified file.
@@ -146,11 +148,14 @@ server.js            Static server for the verify page
 demo/run-demo.js     Scripted demo of the five scenarios
 demo/seed.js         Demo releases for the verify page
 demo/publishers.js   Local stand-ins for the publishers' websites (key files)
-test/                Unit and end-to-end tests
+test/                Unit, verifier and end-to-end tests
+docs/                Threat model, screenshots
 registry/            docker-compose.yml from compellio/DCAP.Web (Registry API v0.0.9+, Anvil, Otterscan)
 ```
 
 ## Limits of this proof of concept
+
+The [threat model](docs/threat-model.md) lists each attack and the check that catches it.
 
 * It runs on a local chain. Moving to a testnet or mainnet is a configuration change (see above).
 * Publisher identity rests on the publisher's domain (HTTPS). A key leak needs key rotation: the publisher lists a new key and removes the old one from `releaseproof.json`. Records signed with a removed key then show as untrusted, so a pilot would add a key history with validity dates.

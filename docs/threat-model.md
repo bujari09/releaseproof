@@ -1,0 +1,47 @@
+# ReleaseProof threat model
+
+What ReleaseProof protects, who it protects it from, and which check catches each attack. Every attack in the table has an automated test (`npm test`); the ones marked *demo* are also shown by `npm run demo`.
+
+## What is protected
+
+| Asset | Why it matters |
+|---|---|
+| The release file (installer, ZIP, firmware image) | The client must install exactly what the publisher built. |
+| The SBOM of the release | It is the publisher's statement of what the release contains (EU CRA, Annex I). |
+| The release record (one TAR per release) | It holds the file's SHA-256, the publisher, the SBOM hash and the status (active or revoked). |
+| The publisher's signing key | Only the publisher can sign its records. The public key is published at `https://<domain>/.well-known/releaseproof.json`. |
+
+## What the verifier trusts, and what it does not
+
+**Trusted:** the blockchain, read through an RPC node the verifier chooses (the chain id is checked against the TAR id); the publisher's own domain over HTTPS; SHA-256 and ECDSA P-256 (ES256).
+
+**Not trusted:** the download site, mirrors and CDNs; the Registry API and its storage; anyone who can write to the Registry. The verifier recomputes every checksum itself and compares it with the smart contract. It never takes the Registry's word for it.
+
+## Attacks and the check that catches them
+
+| # | Attacker | Attack | Check that catches it | Verdict |
+|---|---|---|---|---|
+| 1 | Download site, mirror or CDN | Replaces the file, or changes one byte of it (*demo*) | The file's SHA-256 is not registered; a release with that file name is | `MODIFIED FILE` (`UNKNOWN` if also renamed) |
+| 2 | Download site | Serves a file that was never released | No record has this SHA-256 or file name | `UNKNOWN` |
+| 3 | Download site | Edits the SBOM (hides a component) | The SBOM's SHA-256 differs from the one in the signed record | `MODIFIED FILE` (`UNKNOWN` if also renamed) |
+| 4 | Anyone with Registry write access | Registers a backdoored build as "Demo Software LLC" with a key of their own (*demo*) | The signing key is not published on the publisher's domain | `UNTRUSTED PUBLISHER` |
+| 5 | Anyone with Registry write access | Registers a build with no signature, or signs it with the key of a domain that belongs to someone else | Unsigned record; or the key file on that domain names a different publisher | `UNTRUSTED PUBLISHER` |
+| 6 | A look-alike publisher | Publishes its own key file as "Demo Software LLC" on a domain it controls, for example `dem0-software.example` | Every verdict names the signing domain; `--expect demo-software.example` pins the domain the client has a contract with | `UNTRUSTED PUBLISHER` |
+| 7 | Anyone with Registry write access | Adds a second, "active" record for a file the publisher revoked | All records for the file are judged; a signed revocation wins | `REVOKED` |
+| 8 | Registry insider | Edits the stored record to turn a revoked release back into an active one (*demo*) | SHA-256(JCS(record)) no longer equals the checksum in the smart contract | `TAMPERED RECORD` |
+| 9 | Registry operator | Serves an older version of the record while the chain holds a newer one | `totalVersions()` on the contract is higher than the version served | `TAMPERED RECORD` |
+| 10 | Network attacker | Points the verifier to an RPC node of another chain | The node's chain id differs from the one in the TAR id | `TAMPERED RECORD` |
+| 11 | Anyone with Registry write access | Writes a "revocation" for a release they do not own | The revocation is not signed by the publisher, so it does not count as one; the record is flagged | `UNTRUSTED PUBLISHER` |
+
+The release file itself never leaves the client: the CLI and the verify page compute its SHA-256 locally and only the hash is looked up.
+
+## Exit codes
+
+`verify` returns `0` only for `VERIFIED`. Every other verdict returns a non-zero code (`2` revoked, `3` modified or unknown, `4` tampered record, `5` untrusted publisher, `1` error), so an installer or CI step that checks the code fails closed: if the Registry, the chain or the publisher's key file cannot be reached, nothing is installed.
+
+## Scope of the proof of concept
+
+* It runs on the local chain that comes with the Registry; a public network is a configuration change (README, *Configuration*).
+* Trust in a publisher rests on its domain. A pilot adds key rotation with validity dates for each key.
+* A verified file is the file the publisher registered. Whether the build itself was clean is the job of the publisher's build pipeline; ReleaseProof makes sure that what reaches the client is that build.
+* A pilot also restricts who may write to the Registry. The checks above do not depend on it.

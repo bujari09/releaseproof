@@ -5,7 +5,7 @@
 // signed record confirms the revocation, so a forged indicator cannot get a genuine release blocked.
 import { VERDICT, canonicalize, sha256Hex, readChain, verifyRelease, fetchPublisherDoc } from './core.js';
 
-export const TAXII_DEFAULT = 'http://localhost:8080/api';
+export const TAXII_DEFAULT = 'http://127.0.0.1:8080/api';
 const TAXII_TYPE = 'application/taxii+json;version=2.1';
 export const CTI_SOURCE = 'releaseproof';
 

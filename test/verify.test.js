@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   VERDICT, sha256Hex, buildReleaseRecord, verifyRelease, generatePublisherKey, signRecord,
-  checkPublisher, publisherDocUrl,
+  checkPublisher, publisherDocUrl, approveRelease, approveRecord,
 } from '../src/core.js';
 import { startChain, chain, MemoryRegistry } from './fakes.js';
 
@@ -246,4 +246,109 @@ test('a malformed or swapped signature fails the check instead of throwing', asy
   assert.equal((await checkPublisher(garbage, resolvePublisher)).ok, false);
   const fromOther = await signRecord({ ...record, sha256: 'cd' }, publisher.signer);
   assert.equal((await checkPublisher({ ...signed, signature: fromOther.signature }, resolvePublisher)).ok, false, 'signature of another record');
+});
+
+// ---------------------------------------------------------------- two-person release
+
+const build = await generatePublisherKey({ publisher: 'Ledger Systems LLC', domain: 'ledger.example' });
+const manager = await generatePublisherKey({ publisher: 'Ledger Systems LLC', domain: 'ledger.example', role: 'approver', existingDoc: build.publicDoc });
+docs['ledger.example'] = manager.publicDoc;
+
+test('two-person release: the approver key turns the rule on in the domain\'s key file', () => {
+  assert.equal(manager.publicDoc.policy.approval, 'required');
+  assert.deepEqual(manager.publicDoc.keys.map((k) => k.role), [undefined, 'approver']);
+  assert.equal(manager.signer.role, 'approver');
+  assert.equal(build.publicDoc.policy, undefined, 'the build key alone does not turn it on');
+});
+
+test('two-person release: signed by the pipeline and approved by a second key → VERIFIED', async () => {
+  const reg = new MemoryRegistry();
+  const { sha256 } = await release(reg, 'ledger.zip', build.signer);
+  const tar = await approveRelease({ reg, rpc, sha256, approver: manager.signer, resolvePublisher });
+  assert.equal(tar.version, 2);
+  const r = await verify(reg, sha256);
+  assert.equal(r.verdict, VERDICT.VERIFIED);
+  assert.ok(r.publisher.checks.some((c) => c.ok && /Approved by a second person/.test(c.label)));
+});
+
+test('two-person release: a compromised build pipeline alone cannot publish a release', async () => {
+  const reg = new MemoryRegistry();
+  const { sha256 } = await release(reg, 'backdoored.zip', build.signer); // valid pipeline signature, no approval
+  const r = await verify(reg, sha256);
+  assert.equal(r.verdict, VERDICT.UNTRUSTED_PUBLISHER);
+  assert.match(r.message, /requires a second signature by an approver/);
+  assert.equal(r.publisher.signed, true, 'the build signature itself is valid');
+});
+
+test('two-person release: the build key cannot approve its own build', async () => {
+  const reg = new MemoryRegistry();
+  const { tar, sha256 } = await release(reg, 'a.zip', build.signer);
+  await assert.rejects(approveRelease({ reg, rpc, sha256, approver: build.signer, resolvePublisher }), /not an approver key/);
+  // Forged directly in the record: an "approval" made with the build key does not count either.
+  await reg.update(tar.id, await approveRecord(tar.data, { ...build.signer, role: 'approver' }));
+  assert.equal((await verify(reg, sha256)).verdict, VERDICT.UNTRUSTED_PUBLISHER);
+  // One person with the approver key signing both the build and the approval is still one person.
+  const { tar: t2, sha256: s2 } = await release(reg, 'b.zip', manager.signer);
+  await assert.rejects(approveRelease({ reg, rpc, sha256: s2, approver: manager.signer, resolvePublisher }), /a second person must approve it/);
+  await reg.update(t2.id, await approveRecord(t2.data, manager.signer));
+  assert.equal((await verify(reg, s2)).verdict, VERDICT.UNTRUSTED_PUBLISHER);
+  // An approval counts only from a key the domain lists as an approver, not from another published key.
+  const { tar: t3, sha256: s3 } = await release(reg, 'c.zip', manager.signer);
+  await reg.update(t3.id, await approveRecord(t3.data, build.signer));
+  assert.equal((await verify(reg, s3)).verdict, VERDICT.UNTRUSTED_PUBLISHER);
+});
+
+test('two-person release: an approval copied from another release, or by a key the domain does not list, does not count', async () => {
+  const reg = new MemoryRegistry();
+  const { sha256: good } = await release(reg, 'good.zip', build.signer);
+  const approved = await approveRelease({ reg, rpc, sha256: good, approver: manager.signer, resolvePublisher });
+  const { tar, sha256 } = await release(reg, 'backdoored.zip', build.signer);
+  await reg.update(tar.id, { ...tar.data, approvals: approved.data.approvals });
+  assert.equal((await verify(reg, sha256)).verdict, VERDICT.UNTRUSTED_PUBLISHER, 'copied approval');
+
+  const stranger = await generatePublisherKey({ publisher: 'Ledger Systems LLC', domain: 'ledger.example', role: 'approver' });
+  const { tar: t2, sha256: s2 } = await release(reg, 'other.zip', build.signer);
+  await reg.update(t2.id, await approveRecord(t2.data, stranger.signer));
+  assert.equal((await verify(reg, s2)).verdict, VERDICT.UNTRUSTED_PUBLISHER, 'approver key not published');
+});
+
+test('two-person release: a new build signed after the approval loses the approval', async () => {
+  const reg = new MemoryRegistry();
+  const { sha256, tar } = await release(reg, 'a.zip', build.signer);
+  const approved = await approveRelease({ reg, rpc, sha256, approver: manager.signer, resolvePublisher });
+  // The pipeline re-signs the record with other content (here other notes) and keeps the old approvals.
+  const changed = await signRecord({ ...approved.data, notes: 'changed after approval' }, build.signer);
+  await reg.update(tar.id, { ...changed, approvals: approved.data.approvals });
+  assert.equal((await verify(reg, sha256)).verdict, VERDICT.UNTRUSTED_PUBLISHER);
+});
+
+test('two-person release: a revocation needs no approval, and a revoked release cannot be approved', async () => {
+  const reg = new MemoryRegistry();
+  const { sha256, tar } = await release(reg, 'a.zip', build.signer);
+  const approved = await approveRelease({ reg, rpc, sha256, approver: manager.signer, resolvePublisher });
+  await reg.update(tar.id, await signRecord({ ...approved.data, status: 'revoked', revokedReason: 'CVE-2026-0002' }, build.signer));
+  const r = await verify(reg, sha256);
+  assert.equal(r.verdict, VERDICT.REVOKED);
+  assert.equal((await reg.get(tar.id)).data.approvals, undefined, 'the revocation does not carry the old approval');
+  await assert.rejects(approveRelease({ reg, rpc, sha256, approver: manager.signer, resolvePublisher }), /is revoked/);
+});
+
+test('two-person release: approve refuses a record that does not match the chain, and a second approval with the same key', async () => {
+  const reg = new MemoryRegistry();
+  const { sha256, tar } = await release(reg, 'a.zip', build.signer);
+  reg.tamper(tar.id, (d) => { d.version = '9.9.9'; });
+  await assert.rejects(approveRelease({ reg, rpc, sha256, approver: manager.signer, resolvePublisher }), /does not match the chain/);
+
+  const reg2 = new MemoryRegistry();
+  const { sha256: s2 } = await release(reg2, 'b.zip', build.signer);
+  await approveRelease({ reg: reg2, rpc, sha256: s2, approver: manager.signer, resolvePublisher });
+  await assert.rejects(approveRelease({ reg: reg2, rpc, sha256: s2, approver: manager.signer, resolvePublisher }), /already approved/);
+});
+
+test('two-person release: publishers without the rule are unchanged', async () => {
+  const reg = new MemoryRegistry();
+  const { sha256 } = await release(reg, 'a.zip'); // Demo Software LLC: one signature, no policy
+  const r = await verify(reg, sha256);
+  assert.equal(r.verdict, VERDICT.VERIFIED);
+  assert.ok(!r.publisher.checks.some((c) => /approv/i.test(c.label)));
 });

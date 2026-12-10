@@ -39,7 +39,7 @@ if (args.has('--reset')) {
   run('docker', ['compose', '-f', compose, 'up', '-d'], { stdio: 'inherit' });
   process.stdout.write('Waiting for the Registry');
   for (;;) {
-    try { if ((await fetch('http://localhost:6060/swagger/index.html')).ok) break; } catch { /* not up yet */ }
+    try { if ((await fetch('http://127.0.0.1:6060/swagger/index.html')).ok) break; } catch { /* not up yet */ }
     process.stdout.write('.');
     await new Promise((r) => setTimeout(r, 1000));
   }

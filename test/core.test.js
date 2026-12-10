@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULTS, Registry, VERDICT, canonicalize, sha256Hex, parseTarId, buildReleaseRecord,
-  registerRelease, revokeRelease, verifyRelease, generatePublisherKey, signRecord, checkPublisher, publisherDocUrl, describeSbom,
+  registerRelease, revokeRelease, verifyRelease, approveRelease, generatePublisherKey, signRecord, checkPublisher, publisherDocUrl, describeSbom,
 } from '../src/core.js';
 import { Taxii, TAXII_DEFAULT, CTI_STATUS, shareRevocation, readFeed, revocationIndicator } from '../src/cti.js';
 
@@ -155,4 +155,22 @@ test('share a signed revocation through BCBCTI, and read it back from the feed',
   assert.equal(mine.status, CTI_STATUS.CONFIRMED, JSON.stringify(mine.anchor.checks));
   assert.equal(fake.status, CTI_STATUS.UNCONFIRMED);
   assert.ok(fake.anchor.ok, 'the real Registry anchors what BCBCTI sends, and ReleaseProof recomputes that checksum');
+});
+
+test('two-person release: pipeline signs, approver approves, both anchored on the real chain', { skip: !registryUp && 'Registry is not running' }, async () => {
+  const rpc = process.env.RP_RPC ?? DEFAULTS.rpc;
+  const build = await generatePublisherKey({ publisher: 'Test Ledger', domain: 'ledger.test' });
+  const manager = await generatePublisherKey({ publisher: 'Test Ledger', domain: 'ledger.test', role: 'approver', existingDoc: build.publicDoc });
+  const resolvePublisher = async () => manager.publicDoc;
+  const sha256 = await sha256Hex(`two-person ${Date.now()} ${Math.random()}`);
+  await registerRelease(reg, { fileName: `ledger-${sha256.slice(0, 8)}.bin`, sha256, sizeBytes: 1, product: 'TestLedger', version: '1.0.0' }, build.signer);
+  const before = await verifyRelease({ reg, rpc, sha256, resolvePublisher });
+  assert.equal(before.verdict, VERDICT.UNTRUSTED_PUBLISHER);
+  assert.match(before.message, /requires a second signature/);
+
+  const approved = await approveRelease({ reg, rpc, sha256, approver: manager.signer, resolvePublisher });
+  assert.equal(approved.version, 2);
+  const after = await verifyRelease({ reg, rpc, sha256, resolvePublisher });
+  assert.equal(after.verdict, VERDICT.VERIFIED);
+  assert.ok(after.integrity.ok, 'the approval is anchored on-chain as version 2');
 });

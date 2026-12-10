@@ -14,10 +14,13 @@ export const KEYS_DIR = join(here, 'keys');
 export const PUBLISHERS = [
   { publisher: 'Demo Software LLC', domain: 'localhost:4001' },
   { publisher: 'Example IT LLC', domain: 'localhost:4002' },
+  // Two-person release: the build pipeline signs, a release manager approves with a second key.
+  { publisher: 'Ledger Systems LLC', domain: 'localhost:4003', twoPerson: true },
 ];
 
 const slug = (domain) => domain.replace(/[^a-z0-9.-]/gi, '_');
 export const keyFile = (domain) => join(KEYS_DIR, `${slug(domain)}.key.json`);
+export const approverKeyFile = (domain) => join(KEYS_DIR, `${slug(domain)}.approver.key.json`);
 const docFile = (domain) => join(KEYS_DIR, `${slug(domain)}.releaseproof.json`);
 
 // The public key file of a demo publisher, read from disk (for scripts that run without the sites).
@@ -31,8 +34,14 @@ export async function ensureKeys() {
     const exists = await access(keyFile(p.domain)).then(() => true, () => false);
     if (exists) continue;
     const { signer, publicDoc } = await generatePublisherKey(p);
+    let doc = publicDoc;
+    if (p.twoPerson) {
+      const approver = await generatePublisherKey({ ...p, role: 'approver', existingDoc: publicDoc });
+      await writeFile(approverKeyFile(p.domain), JSON.stringify(approver.signer, null, 2) + '\n', { mode: 0o600 });
+      doc = approver.publicDoc;
+    }
     await writeFile(keyFile(p.domain), JSON.stringify(signer, null, 2) + '\n', { mode: 0o600 });
-    await writeFile(docFile(p.domain), JSON.stringify(publicDoc, null, 2) + '\n');
+    await writeFile(docFile(p.domain), JSON.stringify(doc, null, 2) + '\n');
   }
 }
 

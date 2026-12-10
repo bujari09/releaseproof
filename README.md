@@ -16,6 +16,7 @@ A client who downloads a software release cannot easily tell whether the file is
 | File changed by even one byte | ✘ **MODIFIED FILE** |
 | Publisher revoked the release | ⛔ **REVOKED**, with the reason |
 | Someone with Registry access registers a backdoored build under the publisher's name | ✘ **UNTRUSTED PUBLISHER**, because it is not signed with a key the publisher's domain publishes |
+| An attacker who took over the build pipeline publishes a backdoored build with the pipeline's own key | ✘ **UNTRUSTED PUBLISHER** for publishers with two-person release, because no release manager approved it |
 | Someone edits the Registry database (for example to hide a revocation) | ✘ **TAMPERED RECORD**, because the record no longer matches the on-chain checksum or the publisher's signature |
 | A security team reads revocations from a threat-intelligence feed | ⛔ **CONFIRMED** indicators, shared through Compellio BCBCTI and checked against the chain and the publisher's signature, go into a blocklist |
 
@@ -72,7 +73,18 @@ Anchoring proves that a record was not changed. It does not prove who wrote it: 
 
 A client that knows its vendor can also pin the domain: `releaseproof verify app.zip --expect demo-software.example`. Then a release signed by any other domain is rejected, even a validly signed one. When several records share a file's SHA-256, the verifier judges each one and a signed revocation always wins, so a second record cannot hide it.
 
-In the local demo, `localhost:4001` (Demo Software LLC) and `localhost:4002` (Example IT LLC) stand in for the publishers' websites. `npm run web` serves them, and their keys are created in `demo/keys/` on first run.
+### Two-person release
+
+A signature proves who signed, not that the build is clean: if an attacker takes over the build pipeline, the pipeline signs the backdoored build too. A publisher can therefore require two signatures on every release, made with two different keys by two different people or systems:
+
+1. The release manager creates an approver key: `releaseproof keygen --publisher "Demo Software LLC" --domain demo-software.example --role approver`. This adds the key to `releaseproof.json` with `"role": "approver"` and sets `"policy": {"approval": "required"}`. Only the domain owner can publish that file, so only the publisher can turn the rule on or off.
+2. The pipeline registers and signs the build as before (CLI or GitHub Action).
+3. The release manager tests the file and approves exactly that file: `releaseproof approve app-1.0.0.zip --key keys/demo-software.example.approver.key.json`. ReleaseProof checks the record against the chain and the build signature, then adds the approval as a new TAR version, anchored on-chain.
+4. Until then, `verify` answers **UNTRUSTED PUBLISHER** ("a build pipeline alone cannot publish a release") and the install gate refuses the file.
+
+The approval signs the same content as the build signature. It does not count when it is copied from another release, made with the build key, made with a key the domain does not list as an approver, or when the record changed after it was approved. A revocation needs no approval: withdrawing a release never waits for a second person.
+
+In the local demo, `localhost:4001` (Demo Software LLC) and `localhost:4002` (Example IT LLC) stand in for the publishers' websites, and `localhost:4003` (Ledger Systems LLC) for a publisher with two-person release. `npm run web` serves them, and their keys are created in `demo/keys/` on first run.
 
 Records are always sent canonicalized (RFC 8785 key order), so `SHA-256(JCS(payload))` equals the Registry checksum.
 
@@ -114,6 +126,11 @@ npm run registry:up
 node src/cli.js keygen --publisher "My Company" --domain my-company.example
 node src/cli.js register path/to/app-1.0.0.zip --key keys/my-company.example.key.json --product MyApp --version 1.0.0   --sbom path/to/app-1.0.0.cdx.json      # optional: CycloneDX or SPDX JSON
 
+#    Optional, two-person release: an approver key (publish the updated releaseproof.json again),
+#    then every release counts only after the release manager approves the file they tested
+node src/cli.js keygen  --publisher "My Company" --domain my-company.example --role approver
+node src/cli.js approve path/to/app-1.0.0.zip --key keys/my-company.example.approver.key.json
+
 # 3. Verify a file or its SBOM (exit code 0 = verified)
 node src/cli.js verify path/to/app-1.0.0.zip
 node src/cli.js verify path/to/app-1.0.0.cdx.json
@@ -137,7 +154,7 @@ node demo/run-demo.js --no-pause   # all at once
 node demo/run-demo.js --reset      # start from an empty local chain first
 ```
 
-To try the verify page with ready-made files, `npm run seed` (or `node demo/seed.js --reset` for an empty chain first) registers four demo releases and writes them with their SBOMs to `demo/files/`: an original, a revoked one, its fixed successor and an attacker's build. It also shares the revocation through BCBCTI, so `node src/cli.js cti-feed` shows a confirmed indicator. Drag them onto http://localhost:3000.
+To try the verify page with ready-made files, `npm run seed` (or `node demo/seed.js --reset` for an empty chain first) registers six demo releases and writes them with their SBOMs to `demo/files/`: an original, a revoked one, its fixed successor, an attacker's build, and two releases of a publisher with two-person release (one approved, one pushed by the pipeline alone). It also shares the revocation through BCBCTI, so `node src/cli.js cti-feed` shows a confirmed indicator. Drag them onto http://localhost:3000.
 
 Step 4 plays an attacker who registers a backdoored build as "Demo Software LLC" with a key of their own. Step 6 plays the insider: it edits the Registry's JSON storage inside the container to turn a revoked release back into an active one. The record is restored at the end.
 
@@ -147,7 +164,7 @@ Step 4 plays an attacker who registers a backdoored build as "Demo Software LLC"
 npm test     # unit tests, plus an end-to-end test when the Registry is running
 ```
 
-`test/verify.test.js` runs every verdict and attack from the [threat model](docs/threat-model.md) against an in-memory Registry and a stand-in chain, with no Docker. `test/cti.test.js` does the same for sharing and reading revocations, with a stand-in BCBCTI (forged, edited and unanchored indicators, pagination). `test/core.test.js` runs the end-to-end flow against the real Registry API, chain and BCBCTI. GitHub Actions runs them on every push, and also revokes a release, shares it through BCBCTI, builds the blocklist and checks that the install gate refuses the revoked file.
+`test/verify.test.js` runs every verdict and attack from the [threat model](docs/threat-model.md), including two-person release, against an in-memory Registry and a stand-in chain, with no Docker. `test/cti.test.js` does the same for sharing and reading revocations, with a stand-in BCBCTI (forged, edited and unanchored indicators, pagination). `test/core.test.js` runs the end-to-end flow against the real Registry API, chain and BCBCTI. GitHub Actions runs them on every push, registers a two-person release that the install gate refuses until it is approved, revokes a release, shares it through BCBCTI, builds the blocklist and checks that the install gate refuses the revoked file.
 
 ### In the release pipeline: GitHub Action
 
@@ -189,11 +206,11 @@ install-gate/verify-install.sh --expect payroll-vendor.example payroll-2.6.0.zip
 
 | Variable | Default |
 |---|---|
-| `RP_API` | `http://localhost:6060/api/v1/TAR` |
-| `RP_RPC` | `http://localhost:8545` |
+| `RP_API` | `http://127.0.0.1:6060/api/v1/TAR` |
+| `RP_RPC` | `http://127.0.0.1:8545` |
 | `RP_EXPLORER` | `http://localhost:5100` |
 | `RP_KEY` | publisher signing key file, instead of `--key` |
-| `RP_TAXII` | `http://localhost:8080/api` (BCBCTI) |
+| `RP_TAXII` | `http://127.0.0.1:8080/api` (BCBCTI) |
 
 To use a public testnet such as Etherlink Shadownet, change `DCAP__PrivateKey`, `DCAP__BlockchainUrl` and `DCAP__BlockchainId` in `registry/docker-compose.yml`, and set `RP_RPC` to the same RPC URL. Use a new wallet with only faucet funds, and keep its key out of Git (use an environment variable or an ignored `.env` file). The key in the compose file is a public Anvil test key: use it only on the local chain.
 

@@ -81,6 +81,9 @@ jobs:
           echo '{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"name":"openssl","version":"3.0.15"}]}' > dist/payroll.cdx.json
           # Demo key created by demo/publishers.js. In a real pipeline the key comes from a repository secret (secrets.RELEASEPROOF_KEY).
           echo "key<<EOF" >> "$GITHUB_OUTPUT"; cat demo/keys/localhost_4001.key.json >> "$GITHUB_OUTPUT"; echo "EOF" >> "$GITHUB_OUTPUT"
+          # Ledger Systems LLC (localhost:4003) requires two-person release: its pipeline key alone is not enough.
+          echo "LedgerApp build ${{ github.sha }} ${{ github.run_id }}" > dist/ledger.bin
+          echo "ledger_key<<EOF" >> "$GITHUB_OUTPUT"; cat demo/keys/localhost_4003.key.json >> "$GITHUB_OUTPUT"; echo "EOF" >> "$GITHUB_OUTPUT"
 
       - name: Register the release with the ReleaseProof action
         id: rp
@@ -112,6 +115,25 @@ jobs:
           set -e
           echo "modified: exit $c1, wrong publisher: exit $c2"
           [ "$c1" = 3 ] && [ "$c2" = 5 ] && [ ! -e should-not-exist ]
+
+      - name: "Two-person release: the pipeline registers a build with its own key"
+        uses: ./
+        with:
+          file: dist/ledger.bin
+          product: LedgerApp
+          version: 3.1.${{ github.run_number }}
+          key: ${{ steps.build.outputs.ledger_key }}
+
+      - name: "Two-person release: refused until a release manager approves it, installed after"
+        run: |
+          set +e
+          install-gate/verify-install.sh dist/ledger.bin -- touch should-not-exist; c=$?
+          set -e
+          echo "pipeline only: exit $c"
+          [ "$c" = 5 ] && [ ! -e should-not-exist ]
+          node src/cli.js approve dist/ledger.bin --key demo/keys/localhost_4003.approver.key.json
+          install-gate/verify-install.sh --expect localhost:4003 dist/ledger.bin -- cp dist/ledger.bin installed-ledger.bin
+          test -f installed-ledger.bin
 
       - name: The publisher revokes the release and shares it through BCBCTI
         run: node src/cli.js revoke dist/payroll.bin --key demo/keys/localhost_4001.key.json --reason "CI revocation drill" --share-cti

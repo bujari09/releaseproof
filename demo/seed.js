@@ -4,6 +4,8 @@
 //   payroll-2.5.1.zip      registered by an attacker as Demo Software LLC → UNTRUSTED PUBLISHER
 //   exampleapp-1.2.0.zip   Example IT LLC, revoked for a CVE              → REVOKED
 //   exampleapp-1.2.1.zip   Example IT LLC, the fixed release              → VERIFIED
+//   ledger-3.0.0.zip       Ledger Systems LLC, signed by the pipeline and approved by the release manager → VERIFIED
+//   ledger-3.0.1.zip       Ledger Systems LLC, pushed by the pipeline alone (two-person rule)              → UNTRUSTED PUBLISHER
 // When BCBCTI is running, the revocation of exampleapp-1.2.0.zip is also shared as a STIX indicator.
 // Files and SBOMs are written to demo/files/ (created when missing). Run with the Registry up:
 //   node demo/seed.js            add the demo releases
@@ -13,9 +15,9 @@ import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Registry, DEFAULTS, sha256Hex, describeSbom, registerRelease, revokeRelease, generatePublisherKey, findReleaseIdsByHash } from '../src/core.js';
+import { Registry, DEFAULTS, sha256Hex, describeSbom, registerRelease, revokeRelease, approveRelease, generatePublisherKey, findReleaseIdsByHash } from '../src/core.js';
 import { Taxii, TAXII_DEFAULT, shareRevocation } from '../src/cti.js';
-import { ensureKeys, keyFile, localPublisherDoc } from './publishers.js';
+import { ensureKeys, keyFile, approverKeyFile, localPublisherDoc } from './publishers.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const files = join(root, 'demo', 'files');
@@ -89,6 +91,22 @@ await register(payroll, { product: 'PayrollApp', version: '2.5.0', commit: '4f2c
 const attacker = (await generatePublisherKey({ publisher: 'Demo Software LLC', domain: 'localhost:4001' })).signer;
 const fake = await artefact('payroll-2.5.1.zip', 200_000);
 await register(fake, { product: 'PayrollApp', version: '2.5.1', notes: 'Urgent hotfix' }, attacker);
+
+// Two-person release at Ledger Systems LLC: the pipeline signs, the release manager approves the file they tested.
+const ledgerDeps = [['decimal.js', '10.4.3'], ['pg', '8.13.1'], ['pino', '9.6.0']];
+const ledgerBuild = await signerOf('localhost:4003');
+const ledgerManager = JSON.parse(await readFile(approverKeyFile('localhost:4003'), 'utf8'));
+const ledger = await artefact('ledger-3.0.0.zip', 6000);
+await register(ledger, { product: 'LedgerApp', version: '3.0.0', commit: '9b1e7d2', sbom: await sbomFor('ledger-3.0.0.cdx.json', 'LedgerApp', '3.0.0', 'Ledger Systems LLC', ledgerDeps) }, ledgerBuild);
+try {
+  await approveRelease({ reg, rpc: process.env.RP_RPC ?? DEFAULTS.rpc, sha256: ledger.sha256, approver: ledgerManager, resolvePublisher: localPublisherDoc });
+  console.log('  ✔ ledger-3.0.0.zip approved by the release manager (second signature)');
+} catch (err) {
+  if (!/already approved/.test(err.message)) throw err;
+}
+// A build pushed by a compromised pipeline: valid pipeline signature, but nobody approved it.
+const ledgerHotfix = await artefact('ledger-3.0.1.zip', 6000);
+await register(ledgerHotfix, { product: 'LedgerApp', version: '3.0.1', notes: 'Urgent hotfix' }, ledgerBuild);
 
 // The publisher shares its revocation as threat intelligence through Compellio BCBCTI.
 const taxii = new Taxii(process.env.RP_TAXII ?? TAXII_DEFAULT);

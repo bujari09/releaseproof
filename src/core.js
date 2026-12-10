@@ -2,8 +2,9 @@
 // Runs unchanged in Node.js (>= 20) and in the browser: it only uses fetch and Web Crypto.
 
 export const DEFAULTS = {
-  api: 'http://localhost:6060/api/v1/TAR',
-  rpc: 'http://localhost:8545',
+  // 127.0.0.1 rather than localhost: on Windows, Docker Desktop's IPv6 port proxy can drop connections.
+  api: 'http://127.0.0.1:6060/api/v1/TAR',
+  rpc: 'http://127.0.0.1:8545',
   explorer: 'http://localhost:5100',
 };
 
@@ -102,26 +103,59 @@ export async function keyId(jwk) {
   return (await sha256Hex(canonicalize(publicPart(jwk)))).slice(0, 16);
 }
 
+// Two-person release: a publisher can require that every active release is signed twice, by the build
+// pipeline ("signature") and by a person who approves it ("approvals"), each with its own key. The publisher
+// turns this on in its key file, so only the domain owner can turn it on or off:
+//   { ..., "keys": [ {...build key...}, { "kid": "...", "alg": "ES256", "role": "approver", "jwk": {...} } ],
+//     "policy": { "approval": "required" } }
+export const ROLE_APPROVER = 'approver';
+
 // New signing key, and the public file the publisher puts on its website.
-export async function generatePublisherKey({ publisher, domain }) {
+// With an existing public file of the same domain, the new key is added to it. An approver key also turns on
+// the two-person rule for the domain.
+export async function generatePublisherKey({ publisher, domain, role, existingDoc }) {
   publisherDocUrl(domain);
+  if (role && role !== ROLE_APPROVER) throw new Error(`Unknown key role: ${role}`);
+  if (existingDoc && (existingDoc.domain !== domain || existingDoc.publisher !== publisher)) {
+    throw new Error(`The existing key file belongs to "${existingDoc.publisher}" (${existingDoc.domain})`);
+  }
   const pair = await crypto.subtle.generateKey(ES256, true, ['sign', 'verify']);
   const privateJwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
   const kid = await keyId(privateJwk);
-  return {
-    signer: { kid, publisher, domain, jwk: privateJwk },
-    publicDoc: { publisher, domain, keys: [{ kid, alg: 'ES256', jwk: publicPart(privateJwk) }] },
-  };
+  const entry = { kid, alg: 'ES256', ...(role ? { role } : {}), jwk: publicPart(privateJwk) };
+  const publicDoc = { publisher, domain, keys: [...(existingDoc?.keys ?? []), entry] };
+  const policy = role === ROLE_APPROVER ? { ...existingDoc?.policy, approval: 'required' } : existingDoc?.policy;
+  if (policy) publicDoc.policy = policy;
+  return { signer: { kid, publisher, domain, ...(role ? { role } : {}), jwk: privateJwk }, publicDoc };
 }
 
-const unsigned = (data) => { const { signature, ...rest } = data; return rest; };
+// The signed content of a record: everything except the signatures themselves.
+const unsigned = (data) => { const { signature, approvals, ...rest } = data; return rest; };
 
-// Signs a release record (every field except "signature").
-export async function signRecord(data, signer) {
+async function es256Sign(data, signer) {
   const key = await crypto.subtle.importKey('jwk', signer.jwk, ES256, false, ['sign']);
   const bytes = new TextEncoder().encode(canonicalize(unsigned(data)));
-  const value = b64url(await crypto.subtle.sign(ES256, key, bytes));
-  return { ...unsigned(data), signature: { alg: 'ES256', kid: signer.kid, value } };
+  return { alg: 'ES256', kid: signer.kid, value: b64url(await crypto.subtle.sign(ES256, key, bytes)) };
+}
+
+async function es256Verify(data, entry, sig) {
+  try {
+    const key = await crypto.subtle.importKey('jwk', publicPart(entry.jwk), ES256, false, ['verify']);
+    return await crypto.subtle.verify(ES256, key, unb64url(sig.value), new TextEncoder().encode(canonicalize(unsigned(data))));
+  } catch {
+    return false; // malformed key or signature
+  }
+}
+
+// Signs a release record (every field except the signatures). Earlier approvals are dropped: they were for other content.
+export async function signRecord(data, signer) {
+  return { ...unsigned(data), signature: await es256Sign(data, signer) };
+}
+
+// Adds an approver's signature over the same content the build signature covers.
+export async function approveRecord(data, approver) {
+  const others = (data.approvals ?? []).filter((a) => a.kid !== approver.kid);
+  return { ...data, approvals: [...others, await es256Sign(data, approver)] };
 }
 
 export async function fetchPublisherDoc(domain) {
@@ -158,11 +192,7 @@ export async function checkPublisher(data, resolvePublisher = fetchPublisherDoc)
   const entry = (doc?.keys ?? []).find((k) => k.kid === sig.kid && k.alg === 'ES256');
   checks.push({ ok: !!entry, label: entry ? `Signing key ${sig.kid} is published at ${url}` : `Signing key ${sig.kid} is not published at ${url}` });
   if (entry) {
-    let valid = false;
-    try {
-      const key = await crypto.subtle.importKey('jwk', publicPart(entry.jwk), ES256, false, ['verify']);
-      valid = await crypto.subtle.verify(ES256, key, unb64url(sig.value), new TextEncoder().encode(canonicalize(unsigned(data))));
-    } catch { /* malformed key or signature */ }
+    const valid = await es256Verify(data, entry, sig);
     checks.push({ ok: valid, label: valid ? 'Publisher signature is valid for this record' : 'Publisher signature does not match this record' });
   }
   const sameName = doc?.publisher === data.publisher;
@@ -170,7 +200,29 @@ export async function checkPublisher(data, resolvePublisher = fetchPublisherDoc)
     ok: sameName,
     label: sameName ? `${domain} belongs to "${data.publisher}"` : `Record says "${data.publisher}", but ${domain} belongs to "${doc?.publisher}"`,
   });
-  return done();
+  const signed = checks.every((c) => c.ok);
+
+  // Two-person release: an active release also needs an approval with another key the domain lists as an approver.
+  // A revocation needs no approval: withdrawing a release must never wait for a second person.
+  const required = doc?.policy?.approval === 'required';
+  let approver = null;
+  for (const a of data.approvals ?? []) {
+    const k = (doc?.keys ?? []).find((x) => x.kid === a?.kid && x.alg === 'ES256' && x.role === ROLE_APPROVER);
+    if (k && a.kid !== sig.kid && await es256Verify(data, k, a)) { approver = a.kid; break; }
+  }
+  let approval = { required, ok: true };
+  if (required && data.status !== 'revoked') {
+    approval = { required, ok: !!approver };
+    checks.push({
+      ok: approval.ok,
+      label: approver
+        ? `Approved by a second person: approver key ${approver}, published at ${url} (two-person release)`
+        : `${domain} requires a second signature by an approver (two-person release), and this record has no valid one`,
+    });
+  } else if (approver) {
+    checks.push({ ok: true, label: `Also approved by approver key ${approver}` });
+  }
+  return { ...done(), signed, approval };
 }
 
 // ---------------------------------------------------------------- Registry API
@@ -342,6 +394,34 @@ export async function revokeRelease(reg, sha256, reason, signer) {
   return reg.get(id);
 }
 
+// The second person in a two-person release: an approver checks the file they tested against the anchored,
+// build-signed record, and adds their signature as a new version of the TAR.
+export async function approveRelease({ reg, rpc, sha256, approver, resolvePublisher = fetchPublisherDoc }) {
+  if (approver?.role !== ROLE_APPROVER) throw new Error('This is not an approver key. Create one with "releaseproof keygen --role approver"');
+  const ids = await findReleaseIdsByHash(reg, sha256);
+  const candidates = [];
+  for (const id of ids) {
+    const t = await reg.get(id);
+    if (t.data.publisherDomain === approver.domain) candidates.push(t);
+  }
+  if (!candidates.length) throw new Error(`No release of ${approver.domain} has this SHA-256`);
+  if (candidates.length > 1) throw new Error(`${candidates.length} records of ${approver.domain} have this SHA-256: ${candidates.map((t) => t.id).join(', ')}`);
+  const [tar] = candidates;
+  if (tar.data.status === 'revoked') throw new Error(`Release ${tar.id} is revoked`);
+  const integrity = await checkRecordIntegrity(rpc, tar);
+  if (!integrity.ok) throw new Error(`The record does not match the chain: ${integrity.checks.filter((c) => !c.ok).map((c) => c.label).join('; ')}`);
+  const doc = await resolvePublisher(approver.domain);
+  if (!(doc?.keys ?? []).some((k) => k.kid === approver.kid && k.role === ROLE_APPROVER)) {
+    throw new Error(`Approver key ${approver.kid} is not published as an approver at ${publisherDocUrl(approver.domain)}`);
+  }
+  const check = await checkPublisher(tar.data, async () => doc);
+  if (!check.signed) throw new Error(`The build signature is not valid: ${check.checks.filter((c) => !c.ok).map((c) => c.label).join('; ')}`);
+  if (tar.data.signature.kid === approver.kid) throw new Error('The approver key also signed the build: a second person must approve it');
+  if ((tar.data.approvals ?? []).some((a) => a.kid === approver.kid)) throw new Error(`Release ${tar.id} is already approved with key ${approver.kid}`);
+  await reg.update(tar.id, await approveRecord(tar.data, approver));
+  return reg.get(tar.id);
+}
+
 export async function releaseHistory(reg, id) {
   const latest = await reg.get(id);
   if (!latest) return [];
@@ -391,6 +471,9 @@ async function judge(reg, rpc, id, resolvePublisher, subject) {
   if (!integrity.ok) {
     verdict = VERDICT.TAMPERED_RECORD;
     message = 'The Registry record does not match what the blockchain anchored. The record itself has been altered. Do not trust it.';
+  } else if (!publisher.ok && publisher.signed && publisher.approval?.ok === false) {
+    verdict = VERDICT.UNTRUSTED_PUBLISHER;
+    message = `This build of ${d.product} ${d.version} is signed by the build pipeline of ${d.publisher} (${d.publisherDomain}), but ${d.publisherDomain} requires a second signature by an approver, and it has none. A build pipeline alone cannot publish a release. Do not install it.`;
   } else if (!publisher.ok) {
     verdict = VERDICT.UNTRUSTED_PUBLISHER;
     message = `This file is registered as ${d.product} ${d.version} by "${d.publisher}", but the record is not signed with a key that ${d.publisherDomain ?? 'the publisher'} publishes. Anyone can type a company name. Do not install it.`;
@@ -411,7 +494,7 @@ async function judge(reg, rpc, id, resolvePublisher, subject) {
     verdict = VERDICT.VERIFIED;
     message = subject === 'sbom'
       ? `Original SBOM of ${d.product} ${d.version} (${d.sbom.format}, ${d.sbom.components} components), signed by ${d.publisher} (${d.publisherDomain}).`
-      : `Original release: ${d.product} ${d.version}, signed by ${d.publisher} (${d.publisherDomain}).`;
+      : `Original release: ${d.product} ${d.version}, signed by ${d.publisher} (${d.publisherDomain})${publisher.approval?.required ? ' and approved by a second person' : ''}.`;
   }
   return { verdict, message, tar, integrity, publisher };
 }

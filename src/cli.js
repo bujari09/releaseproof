@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   DEFAULTS, Registry, VERDICT, ensureProfile, registerRelease, revokeRelease, verifyRelease,
-  findReleaseIdsByHash, releaseHistory, sha256Hex, parseTarId, generatePublisherKey, describeSbom, publisherDocUrl, PUBLISHER_DOC_PATH,
+  findReleaseIdsByHash, releaseHistory, approveRelease, sha256Hex, parseTarId, generatePublisherKey, describeSbom, publisherDocUrl, PUBLISHER_DOC_PATH,
 } from './core.js';
 import { Taxii, TAXII_DEFAULT, CTI_STATUS, shareRevocation, readFeed } from './cti.js';
 
@@ -17,9 +17,10 @@ const HELP = `
 ${bold('ReleaseProof')}: tamper-evident software releases on the Compellio Registry API
 
 Usage
-  releaseproof keygen   --publisher <org> --domain <domain> [--out <dir>]
+  releaseproof keygen   --publisher <org> --domain <domain> [--role approver] [--out <dir>]
   releaseproof init
   releaseproof register <file> --key <key file> --product <name> --version <x.y.z> [--sbom <file>] [--commit <sha>] [--notes <text>]
+  releaseproof approve  <file> --key <approver key file>
   releaseproof verify   <file or its SBOM> [--expect <domain>] [--json]
   releaseproof revoke   <file> --key <key file> --reason <text> [--share-cti]
   releaseproof share-cti <revoked file>
@@ -36,6 +37,9 @@ share-cti (or revoke --share-cti) publishes a signed revocation as a STIX 2.1 in
 cti-feed reads the indicators and keeps only those anchored on-chain and backed by the publisher's signed
 revocation; --blocklist writes their SHA-256 values, one per line, for a SOC or EDR tool.
 
+Two-person release: "keygen --role approver" adds an approver key to releaseproof.json and turns the rule on.
+From then on a release is verified only when an approver ran "approve" on the file they tested.
+
 keygen writes a private key file and releaseproof.json. Publish releaseproof.json at
 https://<domain>${PUBLISHER_DOC_PATH}: verifiers fetch the publisher's public key from there.
 
@@ -49,7 +53,7 @@ const { values: opt, positionals } = parseArgs({
     commit: { type: 'string' }, notes: { type: 'string' }, reason: { type: 'string' },
     key: { type: 'string' }, sbom: { type: 'string' }, domain: { type: 'string' }, out: { type: 'string' }, expect: { type: 'string' },
     api: { type: 'string' }, rpc: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
-    taxii: { type: 'string' }, 'share-cti': { type: 'boolean' }, blocklist: { type: 'string' },
+    taxii: { type: 'string' }, role: { type: 'string' }, 'share-cti': { type: 'boolean' }, blocklist: { type: 'string' },
   },
 });
 
@@ -79,17 +83,36 @@ const contractLink = (id) => `${explorer}/address/${parseTarId(id).address}`;
 const commands = {
   async keygen() {
     if (!opt.publisher || !opt.domain) throw new Error('Give --publisher "<organisation>" and --domain <domain>');
-    const { signer, publicDoc } = await generatePublisherKey({ publisher: opt.publisher, domain: opt.domain });
     const dir = opt.out ?? 'keys';
+    const docPath = join(dir, 'releaseproof.json');
+    // An existing public file of the same domain gets the new key added (for example an approver key).
+    const existing = await readFile(docPath, 'utf8').then(JSON.parse, () => null);
+    const existingDoc = existing?.domain === opt.domain ? existing : undefined;
+    const { signer, publicDoc } = await generatePublisherKey({ publisher: opt.publisher, domain: opt.domain, role: opt.role, existingDoc });
     await mkdir(dir, { recursive: true });
-    const keyFile = join(dir, `${opt.domain.replace(/[^a-z0-9.-]/gi, '_')}.key.json`);
+    const keyFile = join(dir, `${opt.domain.replace(/[^a-z0-9.-]/gi, '_')}${opt.role ? `.${opt.role}` : ''}.key.json`);
     await writeFile(keyFile, JSON.stringify(signer, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    await writeFile(join(dir, 'releaseproof.json'), JSON.stringify(publicDoc, null, 2) + '\n');
-    console.log(bold(`\n${green('✔')} Publisher key created`));
+    await writeFile(docPath, JSON.stringify(publicDoc, null, 2) + '\n');
+    console.log(bold(`\n${green('✔')} ${opt.role === 'approver' ? 'Approver key created' : 'Publisher key created'}`));
     row('Publisher', `${opt.publisher} · ${opt.domain}`);
     row('Key id', signer.kid);
+    if (opt.role === 'approver') row('Policy', 'two-person release: every new release needs this approval (releaseproof approve)');
     row('Private', `${keyFile}  (keep it secret, never commit it)`);
     row('Public', `${join(dir, 'releaseproof.json')}  → publish at ${publisherDocUrl(opt.domain)}`);
+  },
+
+  async approve() {
+    const approver = await loadSigner();
+    const f = await hashFile(file);
+    const tar = await approveRelease({ reg, rpc, sha256: f.sha256, approver });
+    const d = tar.data;
+    console.log(bold(`\n${green('✔')} Release approved (second signature)`));
+    row('File', `${f.fileName} · ${f.sha256}`);
+    row('Release', `${d.product} ${d.version} · ${d.publisher} (${d.publisherDomain})`);
+    if (d.commit) row('Commit', d.commit);
+    row('Build', `signed by key ${d.signature.kid}`);
+    row('Approved', `by key ${approver.kid}`);
+    row('TAR id', `${tar.id} (version ${tar.version})`);
   },
 
   async init() {
@@ -204,7 +227,7 @@ const commands = {
     if (!id) throw new Error('No registered release has this SHA-256');
     console.log(bold(`\nHistory of ${id}`));
     for (const t of await releaseHistory(reg, id)) {
-      console.log(`  v${t.version}  ${t.data.status.padEnd(8)} ${dim(t.checksum)}  ${t.data.revokedReason ?? ''}`);
+      console.log(`  v${t.version}  ${t.data.status.padEnd(8)} ${dim(t.checksum)}  ${t.data.revokedReason ?? (t.data.approvals?.length ? 'approved by a second person' : '')}`);
     }
   },
 };

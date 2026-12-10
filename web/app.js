@@ -88,7 +88,7 @@ SHA-256 ${d.sbom.sha256}`],
 
     const history = await releaseHistory(reg(), r.tar.id);
     $('history-rows').innerHTML = history
-      .map((t) => `<tr><th>Version ${t.version}</th><td>${esc(t.data.status)}<br><span class="mono">${esc(t.checksum)}</span></td></tr>`).join('');
+      .map((t) => `<tr><th>Version ${t.version}</th><td>${esc(t.data.status)}${t.data.approvals?.length ? ' · approved' : ''}<br><span class="mono">${esc(t.checksum)}</span></td></tr>`).join('');
     $('history-block').classList.remove('hidden');
   }
 }

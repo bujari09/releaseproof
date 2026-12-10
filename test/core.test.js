@@ -4,6 +4,7 @@ import {
   DEFAULTS, Registry, VERDICT, canonicalize, sha256Hex, parseTarId, buildReleaseRecord,
   registerRelease, revokeRelease, verifyRelease, generatePublisherKey, signRecord, checkPublisher, publisherDocUrl, describeSbom,
 } from '../src/core.js';
+import { Taxii, TAXII_DEFAULT, CTI_STATUS, shareRevocation, readFeed, revocationIndicator } from '../src/cti.js';
 
 test('canonicalize sorts keys recursively and drops undefined (RFC 8785 subset)', () => {
   assert.equal(canonicalize({ b: 1, a: { d: [true, null], c: 'x' }, z: undefined }), '{"a":{"c":"x","d":[true,null]},"b":1}');
@@ -118,4 +119,40 @@ test('register, verify, detect a modified file, impersonation, revoke', { skip: 
   const after = await verifyRelease({ reg, rpc, sha256, fileName, resolvePublisher });
   assert.equal(after.tar.version, 3);
   assert.equal(after.verdict, VERDICT.REVOKED);
+});
+
+// End-to-end with Compellio BCBCTI (part of the same docker compose). Skipped when it is not running.
+const taxii = new Taxii(process.env.RP_TAXII ?? TAXII_DEFAULT);
+const bcbctiUp = registryUp && await taxii.request('GET', '/').then(() => true, () => false);
+if (process.env.RP_REQUIRE_BCBCTI && !bcbctiUp) throw new Error(`BCBCTI is not reachable at ${taxii.base}`);
+
+test('share a signed revocation through BCBCTI, and read it back from the feed', { skip: !bcbctiUp && 'BCBCTI is not running' }, async () => {
+  const rpc = process.env.RP_RPC ?? DEFAULTS.rpc;
+  const pub = await generatePublisherKey({ publisher: 'Test', domain: 'test.example' });
+  const resolvePublisher = async () => pub.publicDoc;
+  const make = async (label) => {
+    const sha256 = await sha256Hex(`cti ${label} ${Date.now()} ${Math.random()}`);
+    const tar = await registerRelease(reg, { fileName: `cti-${sha256.slice(0, 8)}.bin`, sha256, sizeBytes: 1, product: 'TestApp', version: label }, pub.signer);
+    return { sha256, tar };
+  };
+
+  const bad = await make('1.0.0');
+  await revokeRelease(reg, bad.sha256, 'test revocation', pub.signer);
+  const shared = await shareRevocation({ reg, rpc, taxii, sha256: bad.sha256, resolvePublisher });
+  assert.match(shared.ctiTarId, /^urn:tar:eip155\.31337:0x/);
+  const cti = await reg.get(shared.ctiTarId);
+  assert.equal(cti.data['@type'], 'stixBundle');
+
+  // A forged indicator, submitted without the publisher's revocation, for a genuine release.
+  const good = await make('1.0.1');
+  const forged = revocationIndicator({ ...good.tar, data: { ...good.tar.data, status: 'revoked', revokedReason: 'forged' } });
+  const status = await taxii.submit([forged]);
+  for (let i = 0; i < 60 && (await taxii.status(status.id)).status !== 'complete'; i++) await new Promise((r) => setTimeout(r, 1000));
+
+  const feed = await readFeed({ reg, rpc, taxii, resolvePublisher });
+  const mine = feed.find((r) => r.id === shared.indicator.id);
+  const fake = feed.find((r) => r.id === forged.id);
+  assert.equal(mine.status, CTI_STATUS.CONFIRMED, JSON.stringify(mine.anchor.checks));
+  assert.equal(fake.status, CTI_STATUS.UNCONFIRMED);
+  assert.ok(fake.anchor.ok, 'the real Registry anchors what BCBCTI sends, and ReleaseProof recomputes that checksum');
 });

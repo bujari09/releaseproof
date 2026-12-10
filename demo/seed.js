@@ -4,6 +4,7 @@
 //   payroll-2.5.1.zip      registered by an attacker as Demo Software LLC → UNTRUSTED PUBLISHER
 //   exampleapp-1.2.0.zip   Example IT LLC, revoked for a CVE              → REVOKED
 //   exampleapp-1.2.1.zip   Example IT LLC, the fixed release              → VERIFIED
+// When BCBCTI is running, the revocation of exampleapp-1.2.0.zip is also shared as a STIX indicator.
 // Files and SBOMs are written to demo/files/ (created when missing). Run with the Registry up:
 //   node demo/seed.js            add the demo releases
 //   node demo/seed.js --reset    start from an empty local chain first
@@ -13,7 +14,8 @@ import { randomBytes } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Registry, DEFAULTS, sha256Hex, describeSbom, registerRelease, revokeRelease, generatePublisherKey, findReleaseIdsByHash } from '../src/core.js';
-import { ensureKeys, keyFile } from './publishers.js';
+import { Taxii, TAXII_DEFAULT, shareRevocation } from '../src/cti.js';
+import { ensureKeys, keyFile, localPublisherDoc } from './publishers.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const files = join(root, 'demo', 'files');
@@ -87,5 +89,14 @@ await register(payroll, { product: 'PayrollApp', version: '2.5.0', commit: '4f2c
 const attacker = (await generatePublisherKey({ publisher: 'Demo Software LLC', domain: 'localhost:4001' })).signer;
 const fake = await artefact('payroll-2.5.1.zip', 200_000);
 await register(fake, { product: 'PayrollApp', version: '2.5.1', notes: 'Urgent hotfix' }, attacker);
+
+// The publisher shares its revocation as threat intelligence through Compellio BCBCTI.
+const taxii = new Taxii(process.env.RP_TAXII ?? TAXII_DEFAULT);
+if (await taxii.request('GET', '/').then(() => true, () => false)) {
+  const s = await shareRevocation({ reg, rpc: process.env.RP_RPC ?? DEFAULTS.rpc, taxii, sha256: app120.sha256, resolvePublisher: localPublisherDoc });
+  console.log(`  ${s.alreadyShared ? '=' : '✔'} exampleapp-1.2.0.zip revocation ${s.alreadyShared ? 'already shared' : 'shared'} through BCBCTI  ${s.ctiTarId}`);
+} else {
+  console.log(`  · BCBCTI is not running at ${taxii.base}: revocation not shared`);
+}
 
 console.log(`\nDemo files: ${files}\nVerify page: npm run web → http://localhost:3000`);

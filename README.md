@@ -17,6 +17,7 @@ A client who downloads a software release cannot easily tell whether the file is
 | Publisher revoked the release | ⛔ **REVOKED**, with the reason |
 | Someone with Registry access registers a backdoored build under the publisher's name | ✘ **UNTRUSTED PUBLISHER**, because it is not signed with a key the publisher's domain publishes |
 | Someone edits the Registry database (for example to hide a revocation) | ✘ **TAMPERED RECORD**, because the record no longer matches the on-chain checksum or the publisher's signature |
+| A security team reads revocations from a threat-intelligence feed | ⛔ **CONFIRMED** indicators, shared through Compellio BCBCTI and checked against the chain and the publisher's signature, go into a blocklist |
 
 Screenshots of the verify page (`npm run web`), running against the local Registry API and chain:
 
@@ -75,16 +76,38 @@ In the local demo, `localhost:4001` (Demo Software LLC) and `localhost:4002` (Ex
 
 Records are always sent canonicalized (RFC 8785 key order), so `SHA-256(JCS(payload))` equals the Registry checksum.
 
+## Sharing revocations as threat intelligence: Compellio BCBCTI
+
+A revocation only protects clients who verify before they install. Security teams (SOC, CERT, MSSP) also need to block a revoked build on machines that already have it. ReleaseProof therefore shares every signed revocation as cyber threat intelligence through **Compellio BCBCTI**, a TAXII 2.1 server that registers each STIX object it receives as a TAR on the same Registry API.
+
+```
+ Publisher ──revoke --share-cti──► BCBCTI (TAXII 2.1) ──► Registry API ──► TAR (stixBundle) on-chain
+                                       │
+ Security team ◄──cti-feed────────────┘  each indicator checked against its TAR, the chain and the
+   (blocklist of SHA-256 values)          publisher's signed revocation before it is accepted
+```
+
+* **Share.** `releaseproof revoke <file> --key … --reason … --share-cti` (or `releaseproof share-cti <file>` for a release that is already revoked) runs the full verifier first and refuses unless the verdict is REVOKED. It then submits a STIX 2.1 `indicator` with the pattern `[file:hashes.'SHA-256' = '…']`, the reason, and an external reference to the release's TAR. It waits until BCBCTI reports the registration and prints the indicator's own TAR id. The same revocation is never shared twice.
+* **Read.** `releaseproof cti-feed --blocklist blocklist.txt` reads every indicator in the collection and checks each one:
+  1. the collection manifest names its TAR (`x_bcbcti_registry_tar_id`, `x_bcbcti_registry_version_id`),
+  2. the TAR's STIX bundle holds the SHA-256 of this exact object (`SHA-256(JCS(object))`, as BCBCTI computes it),
+  3. the TAR data equals the checksum stored on-chain, on the chain named in the TAR id,
+  4. for a ReleaseProof indicator, the Registry holds a publisher-signed revocation of that file in the TAR the indicator names.
+* **Verdicts.** **CONFIRMED** (all four pass): the SHA-256 goes into the blocklist, one value per line, ready for an EDR, a firewall or a SIEM. **UNCONFIRMED**: anchored, but no signed revocation backs it. **NOT ANCHORED**: the object or its TAR does not match the chain. Other intelligence in the collection is listed as **ANCHORED** and left out of the blocklist.
+
+BCBCTI has no authentication, so anyone who can reach it can submit an indicator. Anchoring proves the object was not changed after it was registered. The publisher's signature proves the claim is true. A forged "revoked" indicator against a genuine release is therefore UNCONFIRMED and never blocks it.
+
 ## Run it
 
 Requirements: **Docker Desktop** and **Node.js 20+**. There are no npm dependencies.
 
 ```bash
-# 1. Start the Compellio Registry API, a local chain and a block explorer
+# 1. Start the Compellio Registry API, a local chain, a block explorer and BCBCTI
 npm run registry:up
 #    Registry API + Swagger: http://localhost:6060/swagger
 #    Local chain (Anvil):    http://localhost:8545
 #    Explorer (Otterscan):   http://localhost:5100
+#    BCBCTI (TAXII 2.1):     http://localhost:8080/api
 
 # 2. Create the publisher key once, publish keys/releaseproof.json at
 #    https://my-company.example/.well-known/releaseproof.json, then register a release
@@ -95,11 +118,14 @@ node src/cli.js register path/to/app-1.0.0.zip --key keys/my-company.example.key
 node src/cli.js verify path/to/app-1.0.0.zip
 node src/cli.js verify path/to/app-1.0.0.cdx.json
 
-# 4. Revoke it, and see its history
-node src/cli.js revoke  path/to/app-1.0.0.zip --key keys/my-company.example.key.json --reason "CVE-2026-0001, upgrade to 1.0.1"
+# 4. Revoke it and share the revocation through BCBCTI, and see its history
+node src/cli.js revoke  path/to/app-1.0.0.zip --key keys/my-company.example.key.json --reason "CVE-2026-0001, upgrade to 1.0.1" --share-cti
 node src/cli.js history path/to/app-1.0.0.zip
 
-# 5. Verify page: drag a file in, or open /?sha256=<hash>&name=<file>
+# 5. As a security team: read the feed, keep the confirmed revocations as a blocklist
+node src/cli.js cti-feed --blocklist blocklist.txt
+
+# 6. Verify page: drag a file in, or open /?sha256=<hash>&name=<file>
 npm run web        # http://localhost:3000 (also serves the demo publishers' key files)
 ```
 
@@ -111,7 +137,7 @@ node demo/run-demo.js --no-pause   # all at once
 node demo/run-demo.js --reset      # start from an empty local chain first
 ```
 
-To try the verify page with ready-made files, `npm run seed` (or `node demo/seed.js --reset` for an empty chain first) registers four demo releases and writes them with their SBOMs to `demo/files/`: an original, a revoked one, its fixed successor and an attacker's build. Drag them onto http://localhost:3000.
+To try the verify page with ready-made files, `npm run seed` (or `node demo/seed.js --reset` for an empty chain first) registers four demo releases and writes them with their SBOMs to `demo/files/`: an original, a revoked one, its fixed successor and an attacker's build. It also shares the revocation through BCBCTI, so `node src/cli.js cti-feed` shows a confirmed indicator. Drag them onto http://localhost:3000.
 
 Step 4 plays an attacker who registers a backdoored build as "Demo Software LLC" with a key of their own. Step 6 plays the insider: it edits the Registry's JSON storage inside the container to turn a revoked release back into an active one. The record is restored at the end.
 
@@ -121,7 +147,7 @@ Step 4 plays an attacker who registers a backdoored build as "Demo Software LLC"
 npm test     # unit tests, plus an end-to-end test when the Registry is running
 ```
 
-`test/verify.test.js` runs every verdict and attack from the [threat model](docs/threat-model.md) against an in-memory Registry and a stand-in chain, with no Docker. `test/core.test.js` runs the end-to-end flow against the real Registry API and chain. GitHub Actions runs both on every push.
+`test/verify.test.js` runs every verdict and attack from the [threat model](docs/threat-model.md) against an in-memory Registry and a stand-in chain, with no Docker. `test/cti.test.js` does the same for sharing and reading revocations, with a stand-in BCBCTI (forged, edited and unanchored indicators, pagination). `test/core.test.js` runs the end-to-end flow against the real Registry API, chain and BCBCTI. GitHub Actions runs them on every push, and also revokes a release, shares it through BCBCTI, builds the blocklist and checks that the install gate refuses the revoked file.
 
 ### In the release pipeline: GitHub Action
 
@@ -167,6 +193,7 @@ install-gate/verify-install.sh --expect payroll-vendor.example payroll-2.6.0.zip
 | `RP_RPC` | `http://localhost:8545` |
 | `RP_EXPLORER` | `http://localhost:5100` |
 | `RP_KEY` | publisher signing key file, instead of `--key` |
+| `RP_TAXII` | `http://localhost:8080/api` (BCBCTI) |
 
 To use a public testnet such as Etherlink Shadownet, change `DCAP__PrivateKey`, `DCAP__BlockchainUrl` and `DCAP__BlockchainId` in `registry/docker-compose.yml`, and set `RP_RPC` to the same RPC URL. Use a new wallet with only faucet funds, and keep its key out of Git (use an environment variable or an ignored `.env` file). The key in the compose file is a public Anvil test key: use it only on the local chain.
 
@@ -174,6 +201,7 @@ To use a public testnet such as Etherlink Shadownet, change `DCAP__PrivateKey`, 
 
 ```
 src/core.js          Registry client, JCS, on-chain checks, publisher signatures, register / verify / revoke (Node and browser)
+src/cti.js           Revocations as STIX 2.1 indicators through BCBCTI (TAXII 2.1), feed checks
 src/cli.js           Command-line tool
 web/                 Verify page (index.html, app.js)
 server.js            Static server for the verify page
@@ -184,7 +212,7 @@ action.yml           GitHub Action: sign and register a release from CI
 install-gate/        Verify before install (bash and PowerShell)
 test/                Unit, verifier and end-to-end tests
 docs/                Threat model, screenshots
-registry/            docker-compose.yml from compellio/DCAP.Web (Registry API v0.0.9+, Anvil, Otterscan)
+registry/            docker-compose.yml from compellio/DCAP.Web and compellio/bcbcti (Registry API v0.0.9, BCBCTI v1.0.0-rc.3, Anvil, Otterscan)
 ```
 
 ## Limits of this proof of concept

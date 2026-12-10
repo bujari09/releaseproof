@@ -20,6 +20,11 @@ const slug = (domain) => domain.replace(/[^a-z0-9.-]/gi, '_');
 export const keyFile = (domain) => join(KEYS_DIR, `${slug(domain)}.key.json`);
 const docFile = (domain) => join(KEYS_DIR, `${slug(domain)}.releaseproof.json`);
 
+// The public key file of a demo publisher, read from disk (for scripts that run without the sites).
+export async function localPublisherDoc(domain) {
+  return JSON.parse(await readFile(docFile(domain), 'utf8'));
+}
+
 export async function ensureKeys() {
   await mkdir(KEYS_DIR, { recursive: true });
   for (const p of PUBLISHERS) {

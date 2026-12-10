@@ -15,8 +15,8 @@ jobs:
         with:
           node-version: 20
 
-      - name: Start the Compellio Registry API and a local chain
-        run: docker compose -f registry/docker-compose.yml up -d registry-api ethereum
+      - name: Start the Compellio Registry API, a local chain and BCBCTI
+        run: docker compose -f registry/docker-compose.yml up -d registry-api ethereum bcbcti
 
       - name: Wait for the Registry API
         run: |
@@ -24,18 +24,19 @@ jobs:
           for i in $(seq 1 60); do
             code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:6060/api/v1/TAR/find \
                    -H 'Content-Type: application/json' -d '{"data.type":"__ping__"}' || true)
-            if [ "$code" = "200" ] || [ "$code" = "404" ]; then
-              echo "Registry is up (HTTP $code)"; exit 0
+            if { [ "$code" = "200" ] || [ "$code" = "404" ]; } && curl -sf -H 'Accept: application/taxii+json;version=2.1' http://localhost:8080/api/ > /dev/null; then
+              echo "Registry and BCBCTI are up (HTTP $code)"; exit 0
             fi
             sleep 2
           done
-          docker compose -f registry/docker-compose.yml logs registry-api
+          docker compose -f registry/docker-compose.yml logs registry-api bcbcti
           exit 1
 
-      - name: Unit and end-to-end tests (real Registry API and chain)
+      - name: Unit and end-to-end tests (real Registry API, chain and BCBCTI)
         run: npm test
         env:
           RP_REQUIRE_REGISTRY: '1'
+          RP_REQUIRE_BCBCTI: '1'
 
       - name: Registry logs on failure
         if: failure()
@@ -58,14 +59,14 @@ jobs:
         with:
           node-version: 20
 
-      - name: Start the Compellio Registry API, a local chain and the demo publisher sites
+      - name: Start the Compellio Registry API, a local chain, BCBCTI and the demo publisher sites
         run: |
-          docker compose -f registry/docker-compose.yml up -d registry-api ethereum
+          docker compose -f registry/docker-compose.yml up -d registry-api ethereum bcbcti
           node demo/publishers.js &
           for i in $(seq 1 60); do
             code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:6060/api/v1/TAR/find \
                    -H 'Content-Type: application/json' -d '{"data.type":"__ping__"}' || true)
-            if { [ "$code" = "200" ] || [ "$code" = "404" ]; } && curl -sf http://localhost:4001/.well-known/releaseproof.json > /dev/null; then
+            if { [ "$code" = "200" ] || [ "$code" = "404" ]; } && curl -sf http://localhost:4001/.well-known/releaseproof.json > /dev/null                && curl -sf -H 'Accept: application/taxii+json;version=2.1' http://localhost:8080/api/ > /dev/null; then
               echo "Ready"; exit 0
             fi
             sleep 2
@@ -111,6 +112,19 @@ jobs:
           set -e
           echo "modified: exit $c1, wrong publisher: exit $c2"
           [ "$c1" = 3 ] && [ "$c2" = 5 ] && [ ! -e should-not-exist ]
+
+      - name: The publisher revokes the release and shares it through BCBCTI
+        run: node src/cli.js revoke dist/payroll.bin --key demo/keys/localhost_4001.key.json --reason "CI revocation drill" --share-cti
+
+      - name: A security team reads the feed into a blocklist, and the install gate refuses the revoked release
+        run: |
+          node src/cli.js cti-feed --blocklist blocklist.txt
+          grep -qx "${{ steps.rp.outputs.sha256 }}" blocklist.txt
+          set +e
+          install-gate/verify-install.sh dist/payroll.bin -- touch should-not-exist; c=$?
+          set -e
+          echo "revoked: exit $c"
+          [ "$c" = 2 ] && [ ! -e should-not-exist ]
 
       - name: Stop
         if: always()

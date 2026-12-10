@@ -7,6 +7,7 @@ import {
   DEFAULTS, Registry, VERDICT, ensureProfile, registerRelease, revokeRelease, verifyRelease,
   findReleaseIdsByHash, releaseHistory, sha256Hex, parseTarId, generatePublisherKey, describeSbom, publisherDocUrl, PUBLISHER_DOC_PATH,
 } from './core.js';
+import { Taxii, TAXII_DEFAULT, CTI_STATUS, shareRevocation, readFeed } from './cti.js';
 
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code) => (s) => (color ? `\x1b[${code}m${s}\x1b[0m` : String(s));
@@ -20,13 +21,20 @@ Usage
   releaseproof init
   releaseproof register <file> --key <key file> --product <name> --version <x.y.z> [--sbom <file>] [--commit <sha>] [--notes <text>]
   releaseproof verify   <file or its SBOM> [--expect <domain>] [--json]
-  releaseproof revoke   <file> --key <key file> --reason <text>
+  releaseproof revoke   <file> --key <key file> --reason <text> [--share-cti]
+  releaseproof share-cti <revoked file>
+  releaseproof cti-feed [--blocklist <file>] [--json]
   releaseproof history  <file>
 
 Options
-  --key <file>  Publisher signing key from keygen (env RP_KEY). Keep it secret.
-  --api <url>   Registry API base   (default ${DEFAULTS.api}, env RP_API)
-  --rpc <url>   Blockchain RPC URL  (default ${DEFAULTS.rpc}, env RP_RPC)
+  --key <file>    Publisher signing key from keygen (env RP_KEY). Keep it secret.
+  --api <url>     Registry API base   (default ${DEFAULTS.api}, env RP_API)
+  --rpc <url>     Blockchain RPC URL  (default ${DEFAULTS.rpc}, env RP_RPC)
+  --taxii <url>   BCBCTI TAXII API root (default ${TAXII_DEFAULT}, env RP_TAXII)
+
+share-cti (or revoke --share-cti) publishes a signed revocation as a STIX 2.1 indicator through BCBCTI.
+cti-feed reads the indicators and keeps only those anchored on-chain and backed by the publisher's signed
+revocation; --blocklist writes their SHA-256 values, one per line, for a SOC or EDR tool.
 
 keygen writes a private key file and releaseproof.json. Publish releaseproof.json at
 https://<domain>${PUBLISHER_DOC_PATH}: verifiers fetch the publisher's public key from there.
@@ -41,6 +49,7 @@ const { values: opt, positionals } = parseArgs({
     commit: { type: 'string' }, notes: { type: 'string' }, reason: { type: 'string' },
     key: { type: 'string' }, sbom: { type: 'string' }, domain: { type: 'string' }, out: { type: 'string' }, expect: { type: 'string' },
     api: { type: 'string' }, rpc: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    taxii: { type: 'string' }, 'share-cti': { type: 'boolean' }, blocklist: { type: 'string' },
   },
 });
 
@@ -48,6 +57,7 @@ const [command, file] = positionals;
 const reg = new Registry(opt.api ?? process.env.RP_API ?? DEFAULTS.api);
 const rpc = opt.rpc ?? process.env.RP_RPC ?? DEFAULTS.rpc;
 const explorer = process.env.RP_EXPLORER ?? DEFAULTS.explorer;
+const taxii = new Taxii(opt.taxii ?? process.env.RP_TAXII ?? TAXII_DEFAULT);
 
 async function hashFile(path) {
   if (!path) throw new Error('Give a file path');
@@ -145,6 +155,47 @@ const commands = {
     row('TAR id', tar.id);
     row('Version', `${tar.version} (earlier versions stay readable), signed with key ${signer.kid}`);
     row('Reason', tar.data.revokedReason);
+    if (opt['share-cti']) await commands['share-cti']();
+  },
+
+  async 'share-cti'() {
+    const f = await hashFile(file);
+    console.log(dim('\n  Sharing the revocation through BCBCTI (TAXII 2.1)…'));
+    const s = await shareRevocation({ reg, rpc, taxii, sha256: f.sha256 });
+    console.log(bold(`\n${green('✔')} ${s.alreadyShared ? 'Revocation was already shared' : 'Revocation shared as threat intelligence'}`));
+    row('Indicator', s.indicator.id);
+    row('Pattern', s.indicator.pattern);
+    row('Release', `${s.release.id} (revocation, version ${s.release.version})`);
+    row('CTI TAR', s.ctiTarId ? `${s.ctiTarId} (version ${s.ctiVersion})` : 'not in the manifest yet');
+    row('Feed', `${taxii.base}/collections/${taxii.collection}/objects/`);
+  },
+
+  async 'cti-feed'() {
+    const results = await readFeed({ reg, rpc, taxii });
+    const confirmed = results.filter((r) => r.status === CTI_STATUS.CONFIRMED);
+    if (opt.blocklist) {
+      await writeFile(opt.blocklist, [...new Set(confirmed.map((r) => r.sha256))].map((h) => h + '\n').join(''));
+    }
+    if (opt.json) {
+      console.log(JSON.stringify(results, null, 2));
+      return;
+    }
+    console.log(bold(`\nReleaseProof · CTI feed  ${dim(taxii.base)}`));
+    const mark = {
+      [CTI_STATUS.CONFIRMED]: yellow(bold('⛔ CONFIRMED  ')),
+      [CTI_STATUS.ANCHORED]: dim('·  ANCHORED   '),
+      [CTI_STATUS.UNCONFIRMED]: red(bold('✘ UNCONFIRMED')),
+      [CTI_STATUS.NOT_ANCHORED]: red(bold('✘ NOT ANCHORED')),
+    };
+    for (const r of results) {
+      console.log(`\n  ${mark[r.status]} ${r.name ?? r.id}`);
+      if (r.sha256) row('SHA-256', r.sha256);
+      for (const c of r.anchor.checks) console.log(`  ${c.ok ? green('✔') : red('✘')} ${c.label}`);
+      console.log(`  ${dim(r.message)}`);
+    }
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    console.log(`\n  ${plural(results.length, 'indicator')}, ${bold(plural(confirmed.length, 'confirmed revocation'))}` +
+      (opt.blocklist ? ` → ${opt.blocklist}` : '') + '\n');
   },
 
   async history() {

@@ -29,6 +29,22 @@ services:
     volumes:
       - anvil-state:/state
   
+  bcbcti:
+    # Compellio BCBCTI: TAXII 2.1 server that registers every STIX object as a TAR on the Registry API above.
+    # See https://github.com/compellio/bcbcti. ReleaseProof shares signed revocations through it.
+    image: ghcr.io/compellio/bcbcti:v1.0.0-rc.3
+    depends_on: [ registry-api ]
+    ports:
+      - "8080:8080"
+    environment:
+      RegistryAPI__ServiceUrl: http://registry-api:8080
+      BCBCTI__Storage__FileSystem__PublicBaseUrl: http://localhost:8080/files/
+      # DCAP.Web registers one TAR at a time.
+      BCBCTI__Ingestion__MaxConcurrentIngestions: 1
+      BCBCTI__Ingestion__ReconciliationFrequency: "00:00:05"
+    volumes:
+      - bcbcti-data:/data
+
   explorer:
     # Local Ethereum explorer for testing (use live network's explorer when deploying)
     image: otterscan/otterscan:latest
@@ -39,5 +55,6 @@ services:
       ERIGON_URL: "http://127.0.0.1:8545"
 
 volumes:
+  bcbcti-data:
   registry-data:
   anvil-state:

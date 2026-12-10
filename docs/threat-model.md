@@ -10,12 +10,13 @@ What ReleaseProof protects, who it protects it from, and which check catches eac
 | The SBOM of the release | It is the publisher's statement of what the release contains (EU CRA, Annex I). |
 | The release record (one TAR per release) | It holds the file's SHA-256, the publisher, the SBOM hash and the status (active or revoked). |
 | The publisher's signing key | Only the publisher can sign its records. The public key is published at `https://<domain>/.well-known/releaseproof.json`. |
+| The revocation feed (STIX indicators in Compellio BCBCTI) | Security teams block every file it confirms, also on machines that installed it before the revocation. |
 
 ## What the verifier trusts, and what it does not
 
 **Trusted:** the blockchain, read through an RPC node the verifier chooses (the chain id is checked against the TAR id); the publisher's own domain over HTTPS; SHA-256 and ECDSA P-256 (ES256).
 
-**Not trusted:** the download site, mirrors and CDNs; the Registry API and its storage; anyone who can write to the Registry. The verifier recomputes every checksum itself and compares it with the smart contract. It never takes the Registry's word for it.
+**Not trusted:** the download site, mirrors and CDNs; the Registry API and its storage; anyone who can write to the Registry; the TAXII server (BCBCTI), its storage and anyone who can submit to it. The verifier recomputes every checksum itself and compares it with the smart contract. It never takes the Registry's word for it.
 
 ## Attacks and the check that catches them
 
@@ -32,12 +33,17 @@ What ReleaseProof protects, who it protects it from, and which check catches eac
 | 9 | Registry operator | Serves an older version of the record while the chain holds a newer one | `totalVersions()` on the contract is higher than the version served | `TAMPERED RECORD` |
 | 10 | Network attacker | Points the verifier to an RPC node of another chain | The node's chain id differs from the one in the TAR id | `TAMPERED RECORD` |
 | 11 | Anyone with Registry write access | Writes a "revocation" for a release they do not own | The revocation is not signed by the publisher, so it does not count as one; the record is flagged | `UNTRUSTED PUBLISHER` |
+| 12 | Anyone who can reach BCBCTI | Submits a "revoked" indicator for a genuine release, to get it blocked everywhere | The indicator is anchored, but the Registry holds no publisher-signed revocation of that file in the TAR it names | feed: `UNCONFIRMED`, not in the blocklist |
+| 13 | TAXII server operator or storage | Changes a stored indicator after registration, for example to point it at another file's SHA-256 | SHA-256(JCS(object)) is not the hash in the indicator's TAR | feed: `NOT ANCHORED` |
+| 14 | Registry insider | Edits the TAR of an indicator | The TAR data no longer equals the checksum in its smart contract | feed: `NOT ANCHORED` |
+| 15 | TAXII server | Serves an indicator with no TAR, or a TAR on another chain | No TAR in the manifest; or the RPC's chain id differs from the TAR id | feed: `NOT ANCHORED` |
+| 16 | Anyone | Gets a release shared as revoked that the publisher never revoked | `share-cti` runs the full verifier first and shares only a `REVOKED` verdict | refused |
 
 The release file itself never leaves the client: the CLI and the verify page compute its SHA-256 locally and only the hash is looked up.
 
 ## Exit codes
 
-`verify` returns `0` only for `VERIFIED`. Every other verdict returns a non-zero code (`2` revoked, `3` modified or unknown, `4` tampered record, `5` untrusted publisher, `1` error), so an installer or CI step that checks the code fails closed: if the Registry, the chain or the publisher's key file cannot be reached, nothing is installed.
+`verify` returns `0` only for `VERIFIED`. `cti-feed` writes only `CONFIRMED` indicators to the blocklist. Every other verdict returns a non-zero code (`2` revoked, `3` modified or unknown, `4` tampered record, `5` untrusted publisher, `1` error), so an installer or CI step that checks the code fails closed: if the Registry, the chain or the publisher's key file cannot be reached, nothing is installed.
 
 ## Scope of the proof of concept
 

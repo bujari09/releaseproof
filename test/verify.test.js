@@ -2,82 +2,15 @@
 // No Docker needed: each test sets up exactly the attack it checks.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import {
-  VERDICT, canonicalize, sha256Hex, buildReleaseRecord, verifyRelease, generatePublisherKey, signRecord,
+  VERDICT, sha256Hex, buildReleaseRecord, verifyRelease, generatePublisherKey, signRecord,
   checkPublisher, publisherDocUrl,
 } from '../src/core.js';
+import { startChain, chain, MemoryRegistry } from './fakes.js';
 
-// ---------------------------------------------------------------- fake chain
-
-const chains = new Map(); // contract address -> list of anchored checksums (version 1 first)
-let chainId = 31337;
-let rpc;
-let server;
-
-before(async () => {
-  server = createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => { body += c; });
-    req.on('end', () => {
-      const { id, method, params } = JSON.parse(body);
-      const word = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
-      let result;
-      if (method === 'eth_chainId') result = '0x' + chainId.toString(16);
-      else if (method === 'eth_call') {
-        const { to, data } = params[0];
-        const versions = chains.get(to.toLowerCase()) ?? [];
-        if (data === '0x0644f83a') result = word(versions.length); // totalVersions()
-        else if (data.startsWith('0x4c9c2757')) result = '0x' + versions[Number(BigInt('0x' + data.slice(10)))]; // getChecksum(i)
-      }
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
-    });
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  rpc = `http://127.0.0.1:${server.address().port}`;
-});
-
-after(() => server.close());
-
-// ---------------------------------------------------------------- in-memory Registry
-
-let nextAddress = 1;
-
-// Behaves like the Registry API, including its find quirk: a filter on "data.x" also matches
-// nested fields named "x" (for example data.sbom.sha256 for data.sha256).
-class MemoryRegistry {
-  constructor() { this.tars = new Map(); }
-
-  async create(data) {
-    const address = '0x' + (nextAddress++).toString(16).padStart(40, '0');
-    const id = `urn:tar:eip155.31337:${address}`;
-    this.tars.set(id, []);
-    return this.update(id, data);
-  }
-
-  async update(id, data) {
-    const versions = this.tars.get(id);
-    const checksum = await sha256Hex(canonicalize(data));
-    versions.push({ id, version: versions.length + 1, checksum: '0x' + checksum.toUpperCase(), data: structuredClone(data) });
-    const address = id.split(':').pop();
-    chains.set(address, [...(chains.get(address) ?? []), checksum]);
-    return this.get(id);
-  }
-
-  async get(id) { const v = this.tars.get(id); return v ? structuredClone(v.at(-1)) : null; }
-  async getVersion(id, n) { return structuredClone(this.tars.get(id)?.[n - 1] ?? null); }
-
-  async find(filter) {
-    const [[path, value]] = Object.entries(filter);
-    const field = path.split('.').pop();
-    const has = (o) => o && typeof o === 'object' && Object.entries(o).some(([k, v]) => (k === field && v === value) || has(v));
-    return [...this.tars.values()].map((v) => structuredClone(v.at(-1))).filter((t) => has(t.data));
-  }
-
-  // Insider access to the database: change the latest stored record without anchoring it.
-  tamper(id, change) { const latest = this.tars.get(id).at(-1); change(latest.data); }
-}
+let rpc, closeChain;
+before(async () => { ({ rpc, close: closeChain } = await startChain()); });
+after(() => closeChain());
 
 // ---------------------------------------------------------------- helpers
 
@@ -153,11 +86,11 @@ test('TAMPERED_RECORD: the Registry serves an older version while the chain hold
 test('TAMPERED_RECORD: the RPC answers for another chain than the one in the TAR id', async () => {
   const reg = new MemoryRegistry();
   const { sha256 } = await release(reg, 'a.zip');
-  chainId = 1;
+  chain.id = 1;
   try {
     assert.equal((await verify(reg, sha256)).verdict, VERDICT.TAMPERED_RECORD);
   } finally {
-    chainId = 31337;
+    chain.id = 31337;
   }
 });
 

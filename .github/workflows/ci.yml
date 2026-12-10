@@ -20,10 +20,12 @@ jobs:
 
       - name: Wait for the Registry API
         run: |
+          # An empty Registry answers /find with 404 (no records), which the client reads as an empty list.
           for i in $(seq 1 60); do
-            if curl -sf -X POST http://localhost:6060/api/v1/TAR/find \
-                 -H 'Content-Type: application/json' -d '{"data.type":"__ping__"}' > /dev/null; then
-              echo "Registry is up"; exit 0
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:6060/api/v1/TAR/find \
+                   -H 'Content-Type: application/json' -d '{"data.type":"__ping__"}' || true)
+            if [ "$code" = "200" ] || [ "$code" = "404" ]; then
+              echo "Registry is up (HTTP $code)"; exit 0
             fi
             sleep 2
           done

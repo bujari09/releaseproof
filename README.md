@@ -123,6 +123,38 @@ npm test     # unit tests, plus an end-to-end test when the Registry is running
 
 `test/verify.test.js` runs every verdict and attack from the [threat model](docs/threat-model.md) against an in-memory Registry and a stand-in chain, with no Docker. `test/core.test.js` runs the end-to-end flow against the real Registry API and chain. GitHub Actions runs both on every push.
 
+### In the release pipeline: GitHub Action
+
+Publishers sign and register every release from CI. The signing key from `keygen` goes into a repository secret.
+
+```yaml
+- uses: bujari09/releaseproof@v1
+  with:
+    file: dist/payroll-2.6.0.zip
+    sbom: dist/payroll-2.6.0.cdx.json        # optional, CycloneDX or SPDX JSON
+    product: PayrollApp
+    version: 2.6.0
+    key: ${{ secrets.RELEASEPROOF_KEY }}
+    api: https://registry.example/api/v1/TAR  # the publisher's Registry API
+    rpc: https://node.example                 # RPC of the chain it anchors on
+```
+
+The action outputs `tar-id` and `sha256` and adds the registration to the job summary. This repository's own CI uses it on every push ([ci.yml](.github/workflows/ci.yml), job `action-and-install-gate`).
+
+### On the client: verify before install
+
+The install gate runs the install command only when the verdict is VERIFIED. Otherwise nothing is installed and it exits with the verify code.
+
+```bash
+install-gate/verify-install.sh --expect payroll-vendor.example payroll-2.6.0.zip -- unzip -o payroll-2.6.0.zip -d /opt/payroll
+```
+
+```powershell
+.\install-gate\Verify-Install.ps1 -File .\payroll-2.6.0.zip -Expect payroll-vendor.example -Install { Expand-Archive $args[0] C:\Apps\Payroll -Force }
+```
+
+`--expect` pins the publisher domain from the vendor contract, so a release signed by anyone else is refused.
+
 ### Verify exit codes
 
 `0` verified · `2` revoked · `3` modified or unknown file · `4` tampered record · `5` untrusted publisher · `1` error. A CI pipeline or an installer can use them to block an unverified file.
@@ -148,6 +180,8 @@ server.js            Static server for the verify page
 demo/run-demo.js     Scripted demo of the five scenarios
 demo/seed.js         Demo releases for the verify page
 demo/publishers.js   Local stand-ins for the publishers' websites (key files)
+action.yml           GitHub Action: sign and register a release from CI
+install-gate/        Verify before install (bash and PowerShell)
 test/                Unit, verifier and end-to-end tests
 docs/                Threat model, screenshots
 registry/            docker-compose.yml from compellio/DCAP.Web (Registry API v0.0.9+, Anvil, Otterscan)

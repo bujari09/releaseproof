@@ -1,0 +1,88 @@
+name: ReleaseProof register
+description: Sign a release file with the publisher key and register it as a TAR on the Compellio Registry API, with its SBOM.
+author: Bujar Bushi
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  file:
+    description: Path of the release file to register (installer, ZIP, image).
+    required: true
+  product:
+    description: Product name.
+    required: true
+  version:
+    description: Release version.
+    required: true
+  key:
+    description: Contents of the publisher signing key file from "releaseproof keygen". Pass it from a repository secret.
+    required: true
+  sbom:
+    description: Optional CycloneDX or SPDX JSON SBOM of the release.
+    required: false
+    default: ''
+  commit:
+    description: Source commit of the build.
+    required: false
+    default: ${{ github.sha }}
+  notes:
+    description: Optional release notes.
+    required: false
+    default: ''
+  api:
+    description: Registry API base URL.
+    required: false
+    default: http://localhost:6060/api/v1/TAR
+  rpc:
+    description: Blockchain RPC URL.
+    required: false
+    default: http://localhost:8545
+
+outputs:
+  tar-id:
+    description: TAR id of the registered release.
+    value: ${{ steps.register.outputs.tar-id }}
+  sha256:
+    description: SHA-256 of the registered file.
+    value: ${{ steps.register.outputs.sha256 }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+
+    - id: register
+      shell: bash
+      env:
+        RP_FILE: ${{ inputs.file }}
+        RP_PRODUCT: ${{ inputs.product }}
+        RP_VERSION: ${{ inputs.version }}
+        RP_KEY_JSON: ${{ inputs.key }}
+        RP_SBOM: ${{ inputs.sbom }}
+        RP_COMMIT: ${{ inputs.commit }}
+        RP_NOTES: ${{ inputs.notes }}
+        RP_API: ${{ inputs.api }}
+        RP_RPC: ${{ inputs.rpc }}
+        NO_COLOR: '1'
+      run: |
+        set -euo pipefail
+        key="$(mktemp "$RUNNER_TEMP/releaseproof.XXXXXX")"
+        trap 'rm -f "$key"' EXIT
+        printf '%s' "$RP_KEY_JSON" > "$key"
+        chmod 600 "$key"
+        args=(register "$RP_FILE" --key "$key" --product "$RP_PRODUCT" --version "$RP_VERSION" --commit "$RP_COMMIT")
+        [ -n "$RP_SBOM" ] && args+=(--sbom "$RP_SBOM")
+        [ -n "$RP_NOTES" ] && args+=(--notes "$RP_NOTES")
+        out="$(node "$GITHUB_ACTION_PATH/src/cli.js" "${args[@]}")"
+        echo "$out"
+        echo "tar-id=$(sed -n 's/^  TAR id *//p' <<< "$out")" >> "$GITHUB_OUTPUT"
+        echo "sha256=$(sed -n 's/^  SHA-256 *//p' <<< "$out")" >> "$GITHUB_OUTPUT"
+        {
+          echo "### ReleaseProof: release registered and signed"
+          echo '```'
+          echo "$out"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"

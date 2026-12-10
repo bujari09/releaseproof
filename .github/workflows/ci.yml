@@ -44,3 +44,74 @@ jobs:
       - name: Stop
         if: always()
         run: docker compose -f registry/docker-compose.yml down -v
+
+  action-and-install-gate:
+    # Uses this repository's GitHub Action the way a publisher would, then the install gate the way a client would.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NO_COLOR: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Start the Compellio Registry API, a local chain and the demo publisher sites
+        run: |
+          docker compose -f registry/docker-compose.yml up -d registry-api ethereum
+          node demo/publishers.js &
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:6060/api/v1/TAR/find \
+                   -H 'Content-Type: application/json' -d '{"data.type":"__ping__"}' || true)
+            if { [ "$code" = "200" ] || [ "$code" = "404" ]; } && curl -sf http://localhost:4001/.well-known/releaseproof.json > /dev/null; then
+              echo "Ready"; exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+
+      - name: Build a release (stand-in for the publisher's build)
+        id: build
+        run: |
+          mkdir -p dist
+          echo "PayrollApp build ${{ github.sha }} ${{ github.run_id }}" > dist/payroll.bin
+          echo '{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"name":"openssl","version":"3.0.15"}]}' > dist/payroll.cdx.json
+          # Demo key created by demo/publishers.js. In a real pipeline the key comes from a repository secret (secrets.RELEASEPROOF_KEY).
+          echo "key<<EOF" >> "$GITHUB_OUTPUT"; cat demo/keys/localhost_4001.key.json >> "$GITHUB_OUTPUT"; echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: Register the release with the ReleaseProof action
+        id: rp
+        uses: ./
+        with:
+          file: dist/payroll.bin
+          sbom: dist/payroll.cdx.json
+          product: PayrollApp
+          version: 2.6.${{ github.run_number }}
+          key: ${{ steps.build.outputs.key }}
+
+      - name: Check the action's outputs
+        run: |
+          echo "TAR id: ${{ steps.rp.outputs.tar-id }}"
+          [[ "${{ steps.rp.outputs.tar-id }}" == urn:tar:eip155.31337:0x* ]]
+          [ "${{ steps.rp.outputs.sha256 }}" = "$(sha256sum dist/payroll.bin | cut -d' ' -f1)" ]
+
+      - name: Install gate installs the verified release
+        run: |
+          install-gate/verify-install.sh --expect localhost:4001 dist/payroll.bin -- cp dist/payroll.bin installed.bin
+          test -f installed.bin
+
+      - name: Install gate refuses a modified copy and the wrong publisher
+        run: |
+          mkdir -p mirror && cp dist/payroll.bin mirror/payroll.bin && echo "backdoor" >> mirror/payroll.bin
+          set +e
+          install-gate/verify-install.sh mirror/payroll.bin -- touch should-not-exist; c1=$?
+          install-gate/verify-install.sh --expect localhost:4002 dist/payroll.bin -- touch should-not-exist; c2=$?
+          set -e
+          echo "modified: exit $c1, wrong publisher: exit $c2"
+          [ "$c1" = 3 ] && [ "$c2" = 5 ] && [ ! -e should-not-exist ]
+
+      - name: Stop
+        if: always()
+        run: docker compose -f registry/docker-compose.yml down -v

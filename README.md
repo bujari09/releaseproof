@@ -65,6 +65,38 @@ Kosovo IT companies that build software for EU clients will be asked for both. R
   3. that hash equals the checksum stored on-chain,
   4. the Registry shows the newest version, so a revocation cannot be hidden by serving an older one.
 
+### Every call, mapped to the code
+
+ReleaseProof calls the Registry API with plain `fetch` (no SDK) in [src/core.js](src/core.js#L230-L258). It reads the chain directly over JSON-RPC, not through the Registry.
+
+**Registry API (DCAP.Web v0.0.9)**
+
+| Call | Used by | Code | What it does here |
+|---|---|---|---|
+| `POST /api/v1/TAR` | `register` | [ensureProfile](src/core.js#L316), [registerRelease](src/core.js#L369) | Registers the root schema and the `SoftwareRelease` profile once, then one TAR per release. The Registry deploys its contract and anchors version 1. |
+| `POST /api/v1/TAR/find` | `verify`, `revoke`, `approve`, `affected`, the verify page | [findReleaseIdsByHash](src/core.js#L364), [verifyRelease](src/core.js#L504) | Finds the record from the file alone: `data.sha256`, `data.sbom.sha256` for an SBOM, `data.fileName` when the file is unknown, `data.@id` for the profile. |
+| `GET /api/v1/TAR/{id}` | `verify`, `revoke`, `approve`, `history` | [revokeRelease](src/core.js#L382), [approveRelease](src/core.js#L399), [releaseHistory](src/core.js#L425) | Reads the latest version, which the verifier then compares with `totalVersions()` on-chain. |
+| `PUT /api/v1/TAR/{id}` | `revoke`, `approve`, `affected --revoke` | [revokeRelease](src/core.js#L382), [approveRelease](src/core.js#L399), [revokeAffected](src/sbom.js#L135) | Adds a signed new version: `status: revoked` with a reason, or the release manager's approval. |
+| `GET /api/v1/TAR/version/{id}:{n}` | `history`, `verify`, `cti-feed` | [releaseHistory](src/core.js#L425), [earlierRevocation](src/core.js#L453), [checkAnchor](src/cti.js#L152) | Reads every earlier version, so an older revocation cannot be hidden behind a newer active one. |
+
+**Chain (JSON-RPC, read-only)** in [readChain](src/core.js#L285):
+
+| Call | What it checks |
+|---|---|
+| `eth_chainId` | The chain is the one named in the TAR id (`urn:tar:eip155.<chain>:<contract>`). |
+| `eth_call totalVersions()` (`0x0644f83a`) | The Registry shows the newest version. |
+| `eth_call getChecksum(version − 1)` (`0x4c9c2757`) | `SHA-256(JCS(record))` equals the checksum anchored for that version. |
+
+**Compellio BCBCTI (TAXII 2.1)** in [src/cti.js](src/cti.js):
+
+| Call | Used by | What it does |
+|---|---|---|
+| `POST /collections/{c}/objects/` | `share-cti`, `revoke --share-cti`, `affected --share-cti` | Sends the signed revocation as a STIX indicator ([shareRevocation](src/cti.js#L110)). BCBCTI registers it as its own TAR. |
+| `GET /status/{id}/`, `GET /collections/{c}/manifest/` | the same | Waits until the manifest carries the indicator's TAR id (`x_bcbcti_registry_tar_id`). |
+| `GET /collections/{c}/objects/`, `GET /collections/{c}/manifest/` | `cti-feed` | Reads every indicator, then checks its TAR on-chain and the publisher's signed revocation behind it ([readFeed](src/cti.js#L186)). |
+
+The same calls run against Etherlink Shadownet with no code change ([docs/shadownet](docs/shadownet/README.md)).
+
 ## Publisher identity
 
 Anchoring proves that a record was not changed. It does not prove who wrote it: anyone who can call the Registry API could register a backdoored file as "Demo Software LLC". ReleaseProof therefore binds every record to the publisher's own domain, the same way `security.txt` or DKIM do:

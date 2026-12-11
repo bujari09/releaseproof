@@ -1,0 +1,30 @@
+{
+  "publisher": "Ledger Systems LLC",
+  "domain": "localhost:4003",
+  "keys": [
+    {
+      "kid": "8113829813ee86d5",
+      "alg": "ES256",
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "Q_YGofs6uyxKsXX7LgDnAqmV5lTneOX933yiVwDh07M",
+        "y": "H9uXxlBJqvz3VlHmpbdb9NSPnmoKwbxYT2YG_VgYD8M"
+      }
+    },
+    {
+      "kid": "626e2ff73a855e56",
+      "alg": "ES256",
+      "role": "approver",
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nw5B05LN3m1Z_UitajVICbptXxY5ceo4xZRstG06KV8",
+        "y": "NYi2_1IxI5S-2iXhydZ-vPXF9uC8Gt1bxaDEUC9LRRQ"
+      }
+    }
+  ],
+  "policy": {
+    "approval": "required"
+  }
+}

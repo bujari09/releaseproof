@@ -1,0 +1,16 @@
+{
+  "publisher": "Example IT LLC",
+  "domain": "localhost:4002",
+  "keys": [
+    {
+      "kid": "72a21c2bef4f3abf",
+      "alg": "ES256",
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "ihNFl3EihlR-HZc9SxpstnCjl4PBt01KaMZq392kmOA",
+        "y": "SdrZwwnmbYTYIgoWBROjstYwgy7B7PkUr2h3v9Zm6gc"
+      }
+    }
+  ]
+}

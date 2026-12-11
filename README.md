@@ -7,6 +7,8 @@ BlockJump Open Innovation Challenges 2026 · Challenge 3 · Cybersecurity
 
 **Demo video (1:50):** https://youtu.be/vtDh_6UTAkM · **Evaluating it:** [EVALUATING.md](EVALUATING.md) maps every claim in the PoC report to a command and its expected result (about five minutes after setup).
 
+**On a public testnet:** the demo releases, a revocation, a two-person approval and a BCBCTI indicator are registered on Etherlink Shadownet. Anyone can check them against the public chain with `node demo/check-shadownet.js`, without Docker. TAR contracts, verdicts and measured fees: [docs/shadownet](docs/shadownet/README.md).
+
 A client who downloads a software release cannot easily tell whether the file is the one the publisher built. A checksum on the download page does not help when an attacker can change both the file and the page. ReleaseProof registers every release as a **TAR** (Tokenised Asset Record) on the Compellio Registry API, so its SHA-256 is anchored in a smart contract that nobody can quietly change.
 
 | Scenario | What ReleaseProof shows |
@@ -231,7 +233,17 @@ install-gate/verify-install.sh --expect payroll-vendor.example payroll-2.6.0.zip
 | `RP_KEY` | publisher signing key file, instead of `--key` |
 | `RP_TAXII` | `http://127.0.0.1:8080/api` (BCBCTI) |
 
-To use a public testnet such as Etherlink Shadownet, change `DCAP__PrivateKey`, `DCAP__BlockchainUrl` and `DCAP__BlockchainId` in `registry/docker-compose.yml`, and set `RP_RPC` to the same RPC URL. Use a new wallet with only faucet funds, and keep its key out of Git (use an environment variable or an ignored `.env` file). The key in the compose file is a public Anvil test key: use it only on the local chain.
+For Etherlink Shadownet (public testnet), [registry/docker-compose.shadownet.yml](registry/docker-compose.shadownet.yml) starts the same Registry API and BCBCTI on ports 6061 and 8081. It reads the wallet key from an env file outside the repository:
+
+```bash
+# shadownet-wallet.env, outside the repository: SHADOWNET_PRIVATE_KEY=0x...  (a new wallet with faucet funds only)
+docker compose -f registry/docker-compose.shadownet.yml --env-file ../shadownet-wallet.env up -d
+export RP_API=http://127.0.0.1:6061/api/v1/TAR RP_RPC=https://node.shadownet.etherlink.com \
+       RP_TAXII=http://127.0.0.1:8081/api RP_EXPLORER=https://shadownet.explorer.etherlink.com
+npm run seed      # or any CLI command
+```
+
+The key in `registry/docker-compose.yml` is a public Anvil test key: use it only on the local chain. The run of 11 December 2026 is in [docs/shadownet](docs/shadownet/README.md).
 
 ### Cost per release
 
@@ -246,6 +258,8 @@ Measured on the local chain from the transaction receipts (`eth_getTransactionRe
 
 With [Etherlink's published fees](https://docs.etherlink.com/network/fees) (execution at the 1 gwei minimum base fee, plus an inclusion fee of 0.000004 XTZ × (150 + data bytes)), that is about **0.038 XTZ per release** and **0.0008 XTZ per approval or revocation**: under one US cent at about $0.21 per XTZ (December 2026). A product line with a weekly release and its approval costs about 2 XTZ a year on-chain.
 
+On Etherlink Shadownet the fees paid were 0.0376 XTZ per release and 0.00084 XTZ per approval or revocation ([docs/shadownet](docs/shadownet/README.md#cost-measured-on-shadownet)).
+
 ## Project layout
 
 ```
@@ -259,19 +273,21 @@ demo/run-demo.js     Scripted demo of the five scenarios
 demo/seed.js         Demo releases for the verify page
 demo/publishers.js   Local stand-ins for the publishers' websites (key files)
 demo/measure-gas.js  Gas and transaction size of every Registry transaction on the local chain
+demo/check-shadownet.js  Checks the records registered on Etherlink Shadownet against the public chain
 EVALUATING.md        Every claim of the PoC report, with the command that shows it
 action.yml           GitHub Action: sign and register a release from CI
 install-gate/        Verify before install (bash and PowerShell)
 test/                Unit, verifier and end-to-end tests
-docs/                Threat model, screenshots
-registry/            docker-compose.yml from compellio/DCAP.Web and compellio/bcbcti (Registry API v0.0.9, BCBCTI v1.0.0-rc.3, Anvil, Otterscan)
+docs/                Threat model, screenshots, the Shadownet run (docs/shadownet)
+registry/            docker-compose.yml from compellio/DCAP.Web and compellio/bcbcti (Registry API v0.0.9, BCBCTI v1.0.0-rc.3, Anvil, Otterscan),
+                     docker-compose.shadownet.yml for Etherlink Shadownet
 ```
 
 ## Limits of this proof of concept
 
 The [threat model](docs/threat-model.md) lists each attack and the check that catches it.
 
-* It runs on a local chain. Moving to a testnet or mainnet is a configuration change (see above).
+* The demo runs on a local chain, and has also run on Etherlink Shadownet with no code change ([docs/shadownet](docs/shadownet/README.md)). Mainnet would need a funded wallet and a hosted Registry. On a public chain, DCAP.Web v0.0.9 sometimes reads the deployment receipt before the block is confirmed and answers HTTP 500. Running the command again registers the release.
 * Publisher identity rests on the publisher's domain (HTTPS). A key leak needs key rotation: the publisher lists a new key and removes the old one from `releaseproof.json`. Records signed with a removed key then show as untrusted, so a pilot would add a key history with validity dates.
 * Anyone with Registry access can still add records. They cannot make them trusted, but a pilot would also restrict who may write to the Registry.
 * The Registry API does not support parallel registrations, so the CLI registers one release at a time.

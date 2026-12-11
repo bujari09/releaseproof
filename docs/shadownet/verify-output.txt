@@ -1,0 +1,165 @@
+$ releaseproof verify payroll-2.5.0.zip
+
+ReleaseProof · verify
+  File       payroll-2.5.0.zip
+  SHA-256    7d2a9b125597ac7dc1c0f896d47d0330d1e004b85ceaebf1f5662d3a8a60d8eb
+  TAR id     urn:tar:eip155.127823:0xa0cad89af6030eeb1016a18bd65a55c52ce62bb4 (version 1)
+
+  ✔ Blockchain is chain 127823, as named in the TAR id
+  ✔ Record data hashes to the checksum the Registry reports
+  ✔ Record hash equals the checksum stored on-chain for version 1
+  ✔ Registry shows the latest version (1 of 1 on-chain)
+  ✔ Signing key 2466972ca01190ae is published at http://localhost:4001/.well-known/releaseproof.json
+  ✔ Publisher signature is valid for this record
+  ✔ localhost:4001 belongs to "Demo Software LLC"
+  ✔ Status: active
+
+  ✔ VERIFIED  Original release: PayrollApp 2.5.0, signed by Demo Software LLC (localhost:4001).
+
+(exit 0)
+
+$ releaseproof verify payroll-2.5.1.zip
+
+ReleaseProof · verify
+  File       payroll-2.5.1.zip
+  SHA-256    e35e1d0eff890a22671890969486d81eb5d1c909dd589c9d996ff10a1e21c80d
+  TAR id     urn:tar:eip155.127823:0x584e62852c9bf4ff2d3bec21320c52250092857c (version 1)
+
+  ✔ Blockchain is chain 127823, as named in the TAR id
+  ✔ Record data hashes to the checksum the Registry reports
+  ✔ Record hash equals the checksum stored on-chain for version 1
+  ✔ Registry shows the latest version (1 of 1 on-chain)
+  ✘ Signing key fa681eda21ef6aa9 is not published at http://localhost:4001/.well-known/releaseproof.json
+  ✔ localhost:4001 belongs to "Demo Software LLC"
+  ✔ Status: active
+
+  ✘ UNTRUSTED PUBLISHER  This file is registered as PayrollApp 2.5.1 by "Demo Software LLC", but the record is not signed with a key that localhost:4001 publishes. Anyone can type a company name. Do not install it.
+
+(exit 5)
+
+$ releaseproof verify exampleapp-1.2.0.zip
+
+ReleaseProof · verify
+  File       exampleapp-1.2.0.zip
+  SHA-256    f408df3380b56170e3aab0ae0b77f3c303c474a5b71e80d235b9d85913c80bcc
+  TAR id     urn:tar:eip155.127823:0x854c30dce432934acd5f654cad9935d931410020 (version 2)
+
+  ✔ Blockchain is chain 127823, as named in the TAR id
+  ✔ Record data hashes to the checksum the Registry reports
+  ✔ Record hash equals the checksum stored on-chain for version 2
+  ✔ Registry shows the latest version (2 of 2 on-chain)
+  ✔ Signing key 72a21c2bef4f3abf is published at http://localhost:4002/.well-known/releaseproof.json
+  ✔ Publisher signature is valid for this record
+  ✔ localhost:4002 belongs to "Example IT LLC"
+  ⚠ Status: revoked
+
+  ⛔ REVOKED  This is the original ExampleApp 1.2.0, but Example IT LLC (localhost:4002) revoked it: Critical vulnerability CVE-2026-0001, upgrade to 1.2.1
+
+(exit 2)
+
+$ releaseproof verify exampleapp-1.2.1.zip
+
+ReleaseProof · verify
+  File       exampleapp-1.2.1.zip
+  SHA-256    0ae5d809052d161f6a6707d70367cdb1627f4c28814ec81e6867fad7c17b130f
+  TAR id     urn:tar:eip155.127823:0xbcbeba8c1173ce40b2b96105dd18ed308fd54cf6 (version 1)
+
+  ✔ Blockchain is chain 127823, as named in the TAR id
+  ✔ Record data hashes to the checksum the Registry reports
+  ✔ Record hash equals the checksum stored on-chain for version 1
+  ✔ Registry shows the latest version (1 of 1 on-chain)
+  ✔ Signing key 72a21c2bef4f3abf is published at http://localhost:4002/.well-known/releaseproof.json
+  ✔ Publisher signature is valid for this record
+  ✔ localhost:4002 belongs to "Example IT LLC"
+  ✔ Status: active
+
+  ✔ VERIFIED  Original release: ExampleApp 1.2.1, signed by Example IT LLC (localhost:4002).
+
+(exit 0)
+
+$ releaseproof verify ledger-3.0.0.zip
+
+ReleaseProof · verify
+  File       ledger-3.0.0.zip
+  SHA-256    b0a5e6fb45cfd5d336e123d5790a24c91534d219a37e1716e2ca6c729acadd3a
+  TAR id     urn:tar:eip155.127823:0xc06e66c2a0a840312491eb3ca402c114b3e88b51 (version 2)
+
+  ✔ Blockchain is chain 127823, as named in the TAR id
+  ✔ Record data hashes to the checksum the Registry reports
+  ✔ Record hash equals the checksum stored on-chain for version 2
+  ✔ Registry shows the latest version (2 of 2 on-chain)
+  ✔ Signing key 8113829813ee86d5 is published at http://localhost:4003/.well-known/releaseproof.json
+  ✔ Publisher signature is valid for this record
+  ✔ localhost:4003 belongs to "Ledger Systems LLC"
+  ✔ Approved by a second person: approver key 626e2ff73a855e56, published at http://localhost:4003/.well-known/releaseproof.json (two-person release)
+  ✔ Status: active
+
+  ✔ VERIFIED  Original release: LedgerApp 3.0.0, signed by Ledger Systems LLC (localhost:4003) and approved by a second person.
+
+(exit 0)
+
+$ releaseproof verify ledger-3.0.1.zip
+
+ReleaseProof · verify
+  File       ledger-3.0.1.zip
+  SHA-256    095b34b6ee2e2ece48c99c398eb3bf95cfcbbf2065dfd83dfa3f46325c92f266
+  TAR id     urn:tar:eip155.127823:0xfd18700e7bbb95572734400b45524724399961ed (version 1)
+
+  ✔ Blockchain is chain 127823, as named in the TAR id
+  ✔ Record data hashes to the checksum the Registry reports
+  ✔ Record hash equals the checksum stored on-chain for version 1
+  ✔ Registry shows the latest version (1 of 1 on-chain)
+  ✔ Signing key 8113829813ee86d5 is published at http://localhost:4003/.well-known/releaseproof.json
+  ✔ Publisher signature is valid for this record
+  ✔ localhost:4003 belongs to "Ledger Systems LLC"
+  ✘ localhost:4003 requires a second signature by an approver (two-person release), and this record has no valid one
+  ✔ Status: active
+
+  ✘ UNTRUSTED PUBLISHER  This build of LedgerApp 3.0.1 is signed by the build pipeline of Ledger Systems LLC (localhost:4003), but localhost:4003 requires a second signature by an approver, and it has none. A build pipeline alone cannot publish a release. Do not install it.
+
+(exit 5)
+
+$ releaseproof cti-feed
+
+ReleaseProof · CTI feed  http://127.0.0.1:8081/api
+
+  ⛔ CONFIRMED   Revoked release: ExampleApp 1.2.0 (exampleapp-1.2.0.zip)
+  SHA-256    f408df3380b56170e3aab0ae0b77f3c303c474a5b71e80d235b9d85913c80bcc
+  ✔ The TAR's STIX bundle holds this object's SHA-256 (8JOsAm1VbYg3…)
+  ✔ Blockchain is chain 127823, as named in the TAR id
+  ✔ The TAR data equals the checksum stored on-chain for version 1
+  This is the original ExampleApp 1.2.0, but Example IT LLC (localhost:4002) revoked it: Critical vulnerability CVE-2026-0001, upgrade to 1.2.1
+
+  1 indicator, 1 confirmed revocation
+
+
+$ releaseproof verify payroll-2.5.0.zip   (same name, one byte appended)
+
+ReleaseProof · verify
+  File       payroll-2.5.0.zip
+  SHA-256    5b73c617b277735ea80d783f502c4e908a027ab452a047f9058fc506ca70bf3c
+  TAR id     urn:tar:eip155.127823:0xa0cad89af6030eeb1016a18bd65a55c52ce62bb4 (version 1)
+
+  ✘ MODIFIED FILE  A release named "payroll-2.5.0.zip" is registered, but this file's SHA-256 is different. The file has been modified. Do not use it.
+
+(exit 3)
+
+$ releaseproof verify exampleapp-1.2.0.zip   (an insider set status revoked -> active in the Registry storage)
+
+ReleaseProof · verify
+  File       exampleapp-1.2.0.zip
+  SHA-256    f408df3380b56170e3aab0ae0b77f3c303c474a5b71e80d235b9d85913c80bcc
+  TAR id     urn:tar:eip155.127823:0x854c30dce432934acd5f654cad9935d931410020 (version 2)
+
+  ✔ Blockchain is chain 127823, as named in the TAR id
+  ✘ Record data hashes to the checksum the Registry reports
+  ✘ Record hash equals the checksum stored on-chain for version 2
+  ✔ Registry shows the latest version (2 of 2 on-chain)
+  ✔ Signing key 72a21c2bef4f3abf is published at http://localhost:4002/.well-known/releaseproof.json
+  ✘ Publisher signature does not match this record
+  ✔ localhost:4002 belongs to "Example IT LLC"
+  ✔ Status: active
+
+  ✘ TAMPERED RECORD  The Registry record does not match what the blockchain anchored. The record itself has been altered. Do not trust it.
+
+(exit 4)

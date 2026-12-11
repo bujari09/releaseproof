@@ -1,0 +1,354 @@
+{
+  "chainId": 127823,
+  "rpc": "https://node.shadownet.etherlink.com",
+  "explorer": "https://shadownet.explorer.etherlink.com",
+  "registeredOn": "2026-12-11",
+  "records": [
+    {
+      "id": "urn:tar:eip155.127823:0xceb66042951af069e0a44087b14fcce9094dc17f",
+      "version": 1,
+      "data": {
+        "@context": {
+          "@version": 1.1,
+          "foaf": "http://xmlns.com/foaf/0.1/",
+          "organization_key": {
+            "@context": {
+              "issued": {
+                "@id": "https://gateway.satp.ietf.org/asset_schema_key_issued",
+                "@type": "schema:string"
+              },
+              "public_key": {
+                "@id": "https://gateway.satp.ietf.org/asset_schema_pub_key",
+                "@type": "schema:string"
+              }
+            },
+            "@id": "https://gateway.satp.ietf.org/asset_schema_org_key"
+          },
+          "qualities": {
+            "@id": "https://gateway.satp.ietf.org/asset_schema_qualities"
+          },
+          "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+          "schema": "http://schema.org/",
+          "skos": "http://www.w3.org/2004/02/skos/core#",
+          "xsd": "http://www.w3.org/2001/XMLSchema#"
+        },
+        "@id": "https://gateway.satp.ietf.org/asset_schema/"
+      }
+    },
+    {
+      "id": "urn:tar:eip155.127823:0x9f208a2722256168be335b968996fa27676176b9",
+      "version": 1,
+      "data": {
+        "@context": [
+          "urn:tar:eip155.127823:0xceb66042951af069e0a44087b14fcce9094dc17f",
+          {
+            "@version": 1.1,
+            "commit": {
+              "@id": "rp:commit"
+            },
+            "fileName": {
+              "@id": "rp:fileName"
+            },
+            "notes": {
+              "@id": "rp:notes"
+            },
+            "product": {
+              "@id": "rp:product"
+            },
+            "publisher": {
+              "@id": "rp:publisher"
+            },
+            "publisherDomain": {
+              "@id": "rp:publisherDomain"
+            },
+            "releasedAt": {
+              "@id": "rp:releasedAt"
+            },
+            "revokedAt": {
+              "@id": "rp:revokedAt"
+            },
+            "revokedReason": {
+              "@id": "rp:revokedReason"
+            },
+            "rp": "urn:releaseproof:ns#",
+            "sbom": {
+              "@id": "rp:sbom"
+            },
+            "schema": "http://schema.org/",
+            "sha256": {
+              "@id": "rp:sha256"
+            },
+            "signature": {
+              "@id": "rp:signature"
+            },
+            "sizeBytes": {
+              "@id": "rp:sizeBytes"
+            },
+            "status": {
+              "@id": "rp:status"
+            },
+            "type": {
+              "@id": "rp:type"
+            },
+            "version": {
+              "@id": "rp:version"
+            }
+          }
+        ],
+        "@id": "urn:releaseproof:profile:software-release:v2",
+        "schema:description": "A tamper-evident record of one software release artefact: its SHA-256, size, product, version, publisher, SBOM and status (active or revoked), signed by the publisher.",
+        "schema:title": "ReleaseProof - Software Release profile"
+      }
+    },
+    {
+      "id": "urn:tar:eip155.127823:0x854c30dce432934acd5f654cad9935d931410020",
+      "version": 1,
+      "data": {
+        "@context": "urn:tar:eip155.127823:0x9f208a2722256168be335b968996fa27676176b9",
+        "fileName": "exampleapp-1.2.0.zip",
+        "product": "ExampleApp",
+        "publisher": "Example IT LLC",
+        "publisherDomain": "localhost:4002",
+        "releasedAt": "2026-12-11T21:46:50.752Z",
+        "sbom": {
+          "components": 3,
+          "fileName": "exampleapp-1.2.0.cdx.json",
+          "format": "CycloneDX 1.5",
+          "sha256": "f042b2db68300937c1e9c5577d4114374ae3d2cb2fd05d336939925ac5863e39"
+        },
+        "sha256": "f408df3380b56170e3aab0ae0b77f3c303c474a5b71e80d235b9d85913c80bcc",
+        "signature": {
+          "alg": "ES256",
+          "kid": "72a21c2bef4f3abf",
+          "value": "Wvz7iyBb2lrmOPbG70FyCYVrI43hvOUJ55FYWPbF-4Lw5YCjYKcRrWXhsUGwiB9WZusHQAp794vh4UF8bYb5Hg"
+        },
+        "sizeBytes": 4600,
+        "status": "active",
+        "type": "SoftwareRelease",
+        "version": "1.2.0"
+      }
+    },
+    {
+      "id": "urn:tar:eip155.127823:0x854c30dce432934acd5f654cad9935d931410020",
+      "version": 2,
+      "data": {
+        "@context": "urn:tar:eip155.127823:0x9f208a2722256168be335b968996fa27676176b9",
+        "fileName": "exampleapp-1.2.0.zip",
+        "product": "ExampleApp",
+        "publisher": "Example IT LLC",
+        "publisherDomain": "localhost:4002",
+        "releasedAt": "2026-12-11T21:46:50.752Z",
+        "revokedAt": "2026-12-11T21:46:57.704Z",
+        "revokedReason": "Critical vulnerability CVE-2026-0001, upgrade to 1.2.1",
+        "sbom": {
+          "components": 3,
+          "fileName": "exampleapp-1.2.0.cdx.json",
+          "format": "CycloneDX 1.5",
+          "sha256": "f042b2db68300937c1e9c5577d4114374ae3d2cb2fd05d336939925ac5863e39"
+        },
+        "sha256": "f408df3380b56170e3aab0ae0b77f3c303c474a5b71e80d235b9d85913c80bcc",
+        "signature": {
+          "alg": "ES256",
+          "kid": "72a21c2bef4f3abf",
+          "value": "YwJYyhQy6qLuBsJp2bTegbMAwtaFuqg-9GgocYR6JbuDrOI637OrHlNxOHTP-ZU0CpC0kbTRfV8Yaxczy7EfPA"
+        },
+        "sizeBytes": 4600,
+        "status": "revoked",
+        "type": "SoftwareRelease",
+        "version": "1.2.0"
+      }
+    },
+    {
+      "id": "urn:tar:eip155.127823:0xbcbeba8c1173ce40b2b96105dd18ed308fd54cf6",
+      "version": 1,
+      "data": {
+        "@context": "urn:tar:eip155.127823:0x9f208a2722256168be335b968996fa27676176b9",
+        "fileName": "exampleapp-1.2.1.zip",
+        "product": "ExampleApp",
+        "publisher": "Example IT LLC",
+        "publisherDomain": "localhost:4002",
+        "releasedAt": "2026-12-11T21:46:59.923Z",
+        "sbom": {
+          "components": 3,
+          "fileName": "exampleapp-1.2.1.cdx.json",
+          "format": "CycloneDX 1.5",
+          "sha256": "fbb0f95f7c3088da7431d20652d30cd3eef604a3e3075b51c9b3199dd93d3f46"
+        },
+        "sha256": "0ae5d809052d161f6a6707d70367cdb1627f4c28814ec81e6867fad7c17b130f",
+        "signature": {
+          "alg": "ES256",
+          "kid": "72a21c2bef4f3abf",
+          "value": "zlQGbMYiULszGKNMIfjWfIAQCev1I0qNCcPXkKL0MenGnuiLiCw9LZJwbXy6edtB_2WBDIa5eO61gjKK-YihwA"
+        },
+        "sizeBytes": 4600,
+        "status": "active",
+        "type": "SoftwareRelease",
+        "version": "1.2.1"
+      }
+    },
+    {
+      "id": "urn:tar:eip155.127823:0xa0cad89af6030eeb1016a18bd65a55c52ce62bb4",
+      "version": 1,
+      "data": {
+        "@context": "urn:tar:eip155.127823:0x9f208a2722256168be335b968996fa27676176b9",
+        "commit": "4f2c9a1",
+        "fileName": "payroll-2.5.0.zip",
+        "product": "PayrollApp",
+        "publisher": "Demo Software LLC",
+        "publisherDomain": "localhost:4001",
+        "releasedAt": "2026-12-11T21:47:06.031Z",
+        "sbom": {
+          "components": 5,
+          "fileName": "payroll-2.5.0.cdx.json",
+          "format": "CycloneDX 1.5",
+          "sha256": "34bc52d75a121b8c840c48eb03f89b76fcd98d562c674ff932d277dba0ea8ddb"
+        },
+        "sha256": "7d2a9b125597ac7dc1c0f896d47d0330d1e004b85ceaebf1f5662d3a8a60d8eb",
+        "signature": {
+          "alg": "ES256",
+          "kid": "2466972ca01190ae",
+          "value": "Uqs3ZTpWo9QEMW5QcbkiA0oeRhmjr6Q6ghuWlBeIvw4vtZX0NQ6Ke_OdW8GiMaRtpKaKJWHVn_-ws8FBW0JQeQ"
+        },
+        "sizeBytes": 200000,
+        "status": "active",
+        "type": "SoftwareRelease",
+        "version": "2.5.0"
+      }
+    },
+    {
+      "id": "urn:tar:eip155.127823:0x584e62852c9bf4ff2d3bec21320c52250092857c",
+      "version": 1,
+      "data": {
+        "@context": "urn:tar:eip155.127823:0x9f208a2722256168be335b968996fa27676176b9",
+        "fileName": "payroll-2.5.1.zip",
+        "notes": "Urgent hotfix",
+        "product": "PayrollApp",
+        "publisher": "Demo Software LLC",
+        "publisherDomain": "localhost:4001",
+        "releasedAt": "2026-12-11T21:47:12.701Z",
+        "sha256": "e35e1d0eff890a22671890969486d81eb5d1c909dd589c9d996ff10a1e21c80d",
+        "signature": {
+          "alg": "ES256",
+          "kid": "fa681eda21ef6aa9",
+          "value": "JYpMLilF025mxWNRZFdVymp1wE9IcKt5-fOdkpI_5GqG45jb_Gt_Va6K1NGmW9kfjdlbHP43J2Qi2QILigtr0g"
+        },
+        "sizeBytes": 200000,
+        "status": "active",
+        "type": "SoftwareRelease",
+        "version": "2.5.1"
+      }
+    },
+    {
+      "id": "urn:tar:eip155.127823:0xc06e66c2a0a840312491eb3ca402c114b3e88b51",
+      "version": 1,
+      "data": {
+        "@context": "urn:tar:eip155.127823:0x9f208a2722256168be335b968996fa27676176b9",
+        "commit": "9b1e7d2",
+        "fileName": "ledger-3.0.0.zip",
+        "product": "LedgerApp",
+        "publisher": "Ledger Systems LLC",
+        "publisherDomain": "localhost:4003",
+        "releasedAt": "2026-12-11T21:47:19.081Z",
+        "sbom": {
+          "components": 3,
+          "fileName": "ledger-3.0.0.cdx.json",
+          "format": "CycloneDX 1.5",
+          "sha256": "0f99216204b031f46ecb2ef34f37e2945836f0060e80871fd82847212371440f"
+        },
+        "sha256": "b0a5e6fb45cfd5d336e123d5790a24c91534d219a37e1716e2ca6c729acadd3a",
+        "signature": {
+          "alg": "ES256",
+          "kid": "8113829813ee86d5",
+          "value": "wiHNI5LhOz-Jjjc6AthNHfbOKed3_A6lOHDz0pAm2oIL2fSVkTmlIPIAslD5jopGjSnZo4wbigsoWjUD7_uHcw"
+        },
+        "sizeBytes": 6000,
+        "status": "active",
+        "type": "SoftwareRelease",
+        "version": "3.0.0"
+      }
+    },
+    {
+      "id": "urn:tar:eip155.127823:0xc06e66c2a0a840312491eb3ca402c114b3e88b51",
+      "version": 2,
+      "data": {
+        "@context": "urn:tar:eip155.127823:0x9f208a2722256168be335b968996fa27676176b9",
+        "approvals": [
+          {
+            "alg": "ES256",
+            "kid": "626e2ff73a855e56",
+            "value": "x4SwfrfOkNOWEynisRxcQAQ-x6IXo03cFp6yRjL8RwaitHv-dQrGJNIXBCSV0w99X_3jCdfTWWmxGiEkn_f61Q"
+          }
+        ],
+        "commit": "9b1e7d2",
+        "fileName": "ledger-3.0.0.zip",
+        "product": "LedgerApp",
+        "publisher": "Ledger Systems LLC",
+        "publisherDomain": "localhost:4003",
+        "releasedAt": "2026-12-11T21:47:19.081Z",
+        "sbom": {
+          "components": 3,
+          "fileName": "ledger-3.0.0.cdx.json",
+          "format": "CycloneDX 1.5",
+          "sha256": "0f99216204b031f46ecb2ef34f37e2945836f0060e80871fd82847212371440f"
+        },
+        "sha256": "b0a5e6fb45cfd5d336e123d5790a24c91534d219a37e1716e2ca6c729acadd3a",
+        "signature": {
+          "alg": "ES256",
+          "kid": "8113829813ee86d5",
+          "value": "wiHNI5LhOz-Jjjc6AthNHfbOKed3_A6lOHDz0pAm2oIL2fSVkTmlIPIAslD5jopGjSnZo4wbigsoWjUD7_uHcw"
+        },
+        "sizeBytes": 6000,
+        "status": "active",
+        "type": "SoftwareRelease",
+        "version": "3.0.0"
+      }
+    },
+    {
+      "id": "urn:tar:eip155.127823:0xfd18700e7bbb95572734400b45524724399961ed",
+      "version": 1,
+      "data": {
+        "@context": "urn:tar:eip155.127823:0x9f208a2722256168be335b968996fa27676176b9",
+        "fileName": "ledger-3.0.1.zip",
+        "notes": "Urgent hotfix",
+        "product": "LedgerApp",
+        "publisher": "Ledger Systems LLC",
+        "publisherDomain": "localhost:4003",
+        "releasedAt": "2026-12-11T21:47:33.141Z",
+        "sha256": "095b34b6ee2e2ece48c99c398eb3bf95cfcbbf2065dfd83dfa3f46325c92f266",
+        "signature": {
+          "alg": "ES256",
+          "kid": "8113829813ee86d5",
+          "value": "6mPEqgyAhQhVGhVG3oKvsqVKnHunR8iZRVIi6nhS4fZMGFQzRzjtexBAak6XmdT5xaRQGQQJJtnzktJEPjOh0Q"
+        },
+        "sizeBytes": 6000,
+        "status": "active",
+        "type": "SoftwareRelease",
+        "version": "3.0.1"
+      }
+    },
+    {
+      "id": "urn:tar:eip155.127823:0x4d84f08c5a80ea605a5649bbcdb339a253f3b9ba",
+      "version": 1,
+      "data": {
+        "@context": "urn:tar:...",
+        "@type": "stixBundle",
+        "version": "2.1",
+        "bundle": {
+          "objects": [
+            {
+              "url": "http://localhost:8081/files/objects/8JOsAm1VbYg3-9MR3ATyLtq3RsGz_KTYsZ9Q1xUwr5Q.json",
+              "hashes": {
+                "SHA-256": "8JOsAm1VbYg3+9MR3ATyLtq3RsGz/KTYsZ9Q1xUwr5Q="
+              },
+              "mime_type": "application/stix+json;version=2.1",
+              "type": "artifact",
+              "id": "artifact--447d3db2-5adf-5e04-abf5-86fecb2ed7ef"
+            }
+          ],
+          "type": "bundle",
+          "id": "bundle--c6d1bbe8-f543-4e55-98a4-e4110bb34e9c"
+        }
+      }
+    }
+  ]
+}

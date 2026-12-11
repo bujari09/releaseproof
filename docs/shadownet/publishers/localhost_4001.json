@@ -1,0 +1,16 @@
+{
+  "publisher": "Demo Software LLC",
+  "domain": "localhost:4001",
+  "keys": [
+    {
+      "kid": "2466972ca01190ae",
+      "alg": "ES256",
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "t1VT5ScaD4OANP8qQPBOtyWjduQ7K9dYPLVuQkGguKQ",
+        "y": "mnS6pLLIi7UeJOC6ajULd4iNtk-HnFcnJQMQ6nWO_-s"
+      }
+    }
+  ]
+}

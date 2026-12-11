@@ -76,7 +76,7 @@ Files: `verify` = [test/verify.test.js](../test/verify.test.js), `cti` = [test/c
 
 ## Scope of the proof of concept
 
-* It runs on the local chain that comes with the Registry; a public network is a configuration change (README, *Configuration*).
+* It runs on the local chain that comes with the Registry. The same checks were also run against Etherlink Shadownet, a public testnet, with no code change ([shadownet](shadownet/README.md)).
 * Trust in a publisher rests on its domain. A pilot adds key rotation with validity dates for each key.
 * A verified file is the file the publisher registered. Whether the build itself was clean is the job of the publisher's build pipeline; ReleaseProof makes sure that what reaches the client is that build.
 * A pilot also restricts who may write to the Registry. The checks above do not depend on it.

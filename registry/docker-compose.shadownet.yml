@@ -1,0 +1,36 @@
+# The same Registry API and BCBCTI, pointed at Etherlink Shadownet (public testnet) instead of the local chain.
+# The wallet key is not in this file: pass it from an env file kept outside the repository, for example
+#   docker compose -f registry/docker-compose.shadownet.yml --env-file ../shadownet-wallet.env up -d
+# with SHADOWNET_PRIVATE_KEY=0x... in it. Use a testnet wallet funded from https://shadownet.faucet.etherlink.com
+# and never a wallet that holds real funds.
+name: releaseproof-shadownet
+services:
+  registry-api:
+    image: ghcr.io/compellio/dcap-web:v0.0.9
+    ports:
+      - "6061:8080"
+    environment:
+      DCAP__PrivateKey: ${SHADOWNET_PRIVATE_KEY:?set SHADOWNET_PRIVATE_KEY in the env file}
+      DCAP__BlockchainUrl: https://node.shadownet.etherlink.com
+      DCAP__BlockchainId: 127823
+      DCAP__UriPrefix: https://registry.example.com/
+      ASPNETCORE_ENVIRONMENT: Development
+    volumes:
+      - registry-data:/data
+
+  bcbcti:
+    image: ghcr.io/compellio/bcbcti:v1.0.0-rc.3
+    depends_on: [ registry-api ]
+    ports:
+      - "8081:8080"
+    environment:
+      RegistryAPI__ServiceUrl: http://registry-api:8080
+      BCBCTI__Storage__FileSystem__PublicBaseUrl: http://localhost:8081/files/
+      BCBCTI__Ingestion__MaxConcurrentIngestions: 1
+      BCBCTI__Ingestion__ReconciliationFrequency: "00:00:05"
+    volumes:
+      - bcbcti-data:/data
+
+volumes:
+  registry-data:
+  bcbcti-data:

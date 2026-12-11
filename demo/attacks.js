@@ -46,7 +46,8 @@ for (const line of (run.stdout ?? '').split('\n')) {
   const m = line.match(/^(ok|not ok) \d+ - (.*?)(\s+# SKIP.*)?$/);
   if (m) results.set(m[2], m[3] ? 'skip' : m[1] === 'ok' ? 'pass' : 'fail');
 }
-const total = (run.stdout ?? '').match(/^# tests (\d+)/m)?.[1] ?? '?';
+// Count named tests only: Node 20 also reports helper files in test/ (test/fakes.js) as passing tests.
+const total = [...results.keys()].filter((name) => !/[\\/][^\\/]+\.m?js$/.test(name)).length;
 
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code, s) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);

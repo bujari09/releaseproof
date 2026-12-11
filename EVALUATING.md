@@ -122,13 +122,13 @@ curl -s -X POST http://127.0.0.1:8545 -H 'Content-Type: application/json' \
 | 27 | An edited SBOM proves nothing | Delete `fastify` from a copy of `exampleapp-1.2.1.cdx.json` in another folder, then run check 26 on that folder | `✘ SKIPPED exampleapp-1.2.1.cdx.json: not the anchored SBOM of a signed release (TAMPERED_FILE), so it proves nothing`. Exit `3`: the run cannot vouch for a release whose SBOM is not the anchored one, so a pipeline does not read it as clean. |
 | 28 | All affected releases of the publisher are revoked **in one run**, each as a signed, anchored version | `node src/cli.js affected "fastify@<5.3" demo/files --revoke --key demo/keys/localhost_4002.key.json --reason "CVE-2026-1234 in fastify, upgrade to 1.2.2"` | `⛔ REVOKED NOW ExampleApp 1.2.1: urn:tar:… (version 2), signed with key …`, `0 still active, 2 revoked`, exit `0`. `verify demo/files/exampleapp-1.2.1.zip` now answers `⛔ REVOKED … CVE-2026-1234 in fastify`. With a key of another domain, the release is listed as `LEFT … published by localhost:4002` and not revoked. |
 
-### On a public testnet (added after `v1.0`, on 11 December 2026, on `main`)
+### On a public testnet (Etherlink Shadownet, 11 December 2026)
 
-The report says a testnet such as Etherlink Shadownet is a configuration change. This run shows it on Shadownet: the same code, with the Registry API and BCBCTI started from `registry/docker-compose.shadownet.yml`.
+The demo also ran on Etherlink Shadownet, the public testnet: the same code, with the Registry API and BCBCTI started from `registry/docker-compose.shadownet.yml`.
 
 | # | Claim | Command | Expected result |
 |---|---|---|---|
-| 29 | The demo releases, a revocation, a two-person approval and a BCBCTI indicator are anchored on Etherlink Shadownet | `git checkout main`, then `node demo/check-shadownet.js` (needs no Docker and no Registry, only internet) | One line per record, each with its explorer link, then `11 of 11 records match the checksum anchored on-chain.` Exit `0`. Change `"status": "revoked"` to `"active"` in `docs/shadownet/records.json`: that record shows `✘` and the exit code is `1`. |
+| 29 | The demo releases, a revocation, a two-person approval and a BCBCTI indicator are anchored on Etherlink Shadownet | `node demo/check-shadownet.js` (needs no Docker and no Registry, only internet) | One line per record, each with its explorer link, then `11 of 11 records match the checksum anchored on-chain.` Exit `0`. Change `"status": "revoked"` to `"active"` in `docs/shadownet/records.json`: that record shows `✘` and the exit code is `1`. |
 | 30 | Every verdict also holds against the public chain | [docs/shadownet/verify-output.txt](docs/shadownet/verify-output.txt) | VERIFIED, UNTRUSTED PUBLISHER (impersonation and missing approval), REVOKED, MODIFIED FILE, TAMPERED RECORD, and a CONFIRMED indicator in `cti-feed`. Each check reads `Blockchain is chain 127823`. |
 | 31 | Cost per release | [docs/shadownet](docs/shadownet/README.md#cost-measured-on-shadownet) | Fees paid on Shadownet: 0.0376 XTZ per release and 0.00084 XTZ per approval or revocation, as estimated in the report (0.038 and 0.0008). |
 

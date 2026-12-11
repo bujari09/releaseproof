@@ -5,6 +5,7 @@ import {
   registerRelease, revokeRelease, verifyRelease, approveRelease, generatePublisherKey, signRecord, checkPublisher, publisherDocUrl, describeSbom,
 } from '../src/core.js';
 import { Taxii, TAXII_DEFAULT, CTI_STATUS, shareRevocation, readFeed, revocationIndicator } from '../src/cti.js';
+import { AFFECTED, findAffected, revokeAffected } from '../src/sbom.js';
 
 test('canonicalize sorts keys recursively and drops undefined (RFC 8785 subset)', () => {
   assert.equal(canonicalize({ b: 1, a: { d: [true, null], c: 'x' }, z: undefined }), '{"a":{"c":"x","d":[true,null]},"b":1}');
@@ -173,4 +174,30 @@ test('two-person release: pipeline signs, approver approves, both anchored on th
   const after = await verifyRelease({ reg, rpc, sha256, resolvePublisher });
   assert.equal(after.verdict, VERDICT.VERIFIED);
   assert.ok(after.integrity.ok, 'the approval is anchored on-chain as version 2');
+});
+
+test('affected: the releases whose anchored SBOM ships a vulnerable component are found and revoked in one run', { skip: !registryUp && 'Registry is not running' }, async () => {
+  const rpc = process.env.RP_RPC ?? DEFAULTS.rpc;
+  const pub = await generatePublisherKey({ publisher: 'Test Affected', domain: 'affected.test' });
+  const resolvePublisher = async () => pub.publicDoc;
+  const tag = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const component = `vulnlib-${tag}`;
+  const releases = [];
+  for (const [version, libVersion] of [['1.0.0', '1.4.0'], ['1.1.0', '1.4.2'], ['1.2.0', '2.0.0']]) {
+    const sbomText = JSON.stringify({ bomFormat: 'CycloneDX', specVersion: '1.5', metadata: { component: { name: `app-${tag}`, version } }, components: [{ type: 'library', name: component, version: libVersion }] });
+    const sha256 = await sha256Hex(`affected ${tag} ${version}`);
+    const sbom = { fileName: `app-${version}.cdx.json`, sha256: await sha256Hex(sbomText), ...describeSbom(sbomText) };
+    await registerRelease(reg, { fileName: `app-${tag}-${version}.zip`, sha256, sizeBytes: 1, product: 'TestAffected', version, sbom }, pub.signer);
+    releases.push({ sha256, sbomFile: { fileName: sbom.fileName, bytes: new TextEncoder().encode(sbomText) } });
+  }
+  const sboms = releases.map((r) => r.sbomFile);
+  const results = await findAffected({ reg, rpc, sboms, spec: `${component}@<2.0.0`, resolvePublisher });
+  assert.deepEqual(results.map((r) => r.status), [AFFECTED.ACTIVE, AFFECTED.ACTIVE, AFFECTED.NOT_AFFECTED]);
+
+  const done = await revokeAffected({ reg, results, reason: 'CVE-2026-9999', signer: pub.signer });
+  assert.equal(done.filter((d) => d.revoked).length, 2);
+  for (const r of releases.slice(0, 2)) assert.equal((await verifyRelease({ reg, rpc, sha256: r.sha256, resolvePublisher })).verdict, VERDICT.REVOKED);
+  assert.equal((await verifyRelease({ reg, rpc, sha256: releases[2].sha256, resolvePublisher })).verdict, VERDICT.VERIFIED);
+  const after = await findAffected({ reg, rpc, sboms, spec: `${component}@<2.0.0`, resolvePublisher });
+  assert.deepEqual(after.map((r) => r.status), [AFFECTED.REVOKED, AFFECTED.REVOKED, AFFECTED.NOT_AFFECTED]);
 });

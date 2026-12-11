@@ -39,12 +39,13 @@ What ReleaseProof protects, who it protects it from, and which check catches eac
 | 15 | Registry insider | Edits the TAR of an indicator | The TAR data no longer equals the checksum in its smart contract | feed: `NOT ANCHORED` |
 | 16 | TAXII server | Serves an indicator with no TAR, or a TAR on another chain | No TAR in the manifest; or the RPC's chain id differs from the TAR id | feed: `NOT ANCHORED` |
 | 17 | Anyone | Gets a release shared as revoked that the publisher never revoked | `share-cti` runs the full verifier first and shares only a `REVOKED` verdict | refused |
+| 18 | Anyone who can edit the SBOM files the publisher searches | Removes a vulnerable component from an SBOM so that `affected` misses the release, or adds one to get a clean release revoked | Each SBOM's SHA-256 must be the one anchored in a release record the publisher signed; any other file proves nothing | `affected`: `SKIPPED`, listed |
 
 The release file itself never leaves the client: the CLI and the verify page compute its SHA-256 locally and only the hash is looked up.
 
 ## The test for each attack
 
-Each row names the tests that stage the attack and assert the verdict. `verify` and `cti` tests run against an in-memory Registry, a stand-in chain and a stand-in BCBCTI, so they need no Docker; `e2e` tests run against the real Registry API, chain and BCBCTI (`npm run registry:up`). To run one: `node --test --test-name-pattern="look-alike" test/`.
+Each row names the tests that stage the attack and assert the verdict. `verify`, `cti` and `affected` tests run against an in-memory Registry, a stand-in chain and a stand-in BCBCTI, so they need no Docker; `e2e` tests run against the real Registry API, chain and BCBCTI (`npm run registry:up`). To run one: `node --test --test-name-pattern="look-alike" test/`.
 
 | # | Attack | Tests (file · name) |
 |---|---|---|
@@ -65,12 +66,13 @@ Each row names the tests that stage the attack and assert the verdict. `verify` 
 | 15 | Indicator's TAR edited in the Registry | `cti` · *a CTI record edited in the Registry without anchoring is not anchored* |
 | 16 | Indicator with no TAR, or a TAR on another chain | `cti` · *an indicator with no TAR in the manifest is not anchored* · *an RPC that answers for another chain than the CTI TAR names is not trusted* |
 | 17 | A release shared as revoked that the publisher never revoked | `cti` · *only a revoked release can be shared: a verified, unknown or unsigned one is refused* · *the SBOM of a revoked release is not shared in place of the release file* |
+| 18 | Edited SBOM to hide or invent a component | `affected` · *an edited SBOM proves nothing: it can neither hide a component nor invent one* · *an SBOM registered under the publisher's name with an attacker's key is skipped* · `e2e` · *affected: the releases whose anchored SBOM ships a vulnerable component are found and revoked in one run* |
 
-Files: `verify` = [test/verify.test.js](../test/verify.test.js), `cti` = [test/cti.test.js](../test/cti.test.js), `core` and `e2e` = [test/core.test.js](../test/core.test.js).
+Files: `verify` = [test/verify.test.js](../test/verify.test.js), `cti` = [test/cti.test.js](../test/cti.test.js), `affected` = [test/affected.test.js](../test/affected.test.js), `core` and `e2e` = [test/core.test.js](../test/core.test.js).
 
 ## Exit codes
 
-`verify` returns `0` only for `VERIFIED`. `cti-feed` writes only `CONFIRMED` indicators to the blocklist. Every other verdict returns a non-zero code (`2` revoked, `3` modified or unknown, `4` tampered record, `5` untrusted publisher, `1` error), so an installer or CI step that checks the code fails closed: if the Registry, the chain or the publisher's key file cannot be reached, nothing is installed.
+`verify` returns `0` only for `VERIFIED`. `cti-feed` writes only `CONFIRMED` indicators to the blocklist. `affected` returns `0` only when every SBOM it read is anchored and no affected release is still active. Every other verdict returns a non-zero code (`2` revoked, `3` modified or unknown, `4` tampered record, `5` untrusted publisher, `1` error), so an installer or CI step that checks the code fails closed: if the Registry, the chain or the publisher's key file cannot be reached, nothing is installed.
 
 ## Scope of the proof of concept
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ReleaseProof CLI: register, verify and revoke software releases on the Compellio Registry API.
-import { readFile, stat, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, readdir, stat, writeFile, mkdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -8,6 +8,7 @@ import {
   findReleaseIdsByHash, releaseHistory, approveRelease, sha256Hex, parseTarId, generatePublisherKey, describeSbom, publisherDocUrl, PUBLISHER_DOC_PATH,
 } from './core.js';
 import { Taxii, TAXII_DEFAULT, CTI_STATUS, shareRevocation, readFeed } from './cti.js';
+import { AFFECTED, parseComponentSpec, findAffected, revokeAffected } from './sbom.js';
 
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code) => (s) => (color ? `\x1b[${code}m${s}\x1b[0m` : String(s));
@@ -26,6 +27,8 @@ Usage
   releaseproof share-cti <revoked file>
   releaseproof cti-feed [--blocklist <file>] [--json]
   releaseproof history  <file>
+  releaseproof affected <component>[@<version or range>] [<SBOM files or folders>] [--expect <domain>] [--json]
+                        [--revoke --key <key file> --reason <text> [--share-cti]]
 
 Options
   --key <file>    Publisher signing key from keygen (env RP_KEY). Keep it secret.
@@ -36,6 +39,13 @@ Options
 share-cti (or revoke --share-cti) publishes a signed revocation as a STIX 2.1 indicator through BCBCTI.
 cti-feed reads the indicators and keeps only those anchored on-chain and backed by the publisher's signed
 revocation; --blocklist writes their SHA-256 values, one per line, for a SOC or EDR tool.
+
+affected answers "which of our releases ship this component?" when a vulnerability is published. It reads the
+SBOM files (CycloneDX or SPDX JSON), counts only those whose SHA-256 is anchored in a release record the publisher
+signed, and lists every release whose SBOM holds the component in the version range, for example
+log4j-core@<2.17.1 or log4j-core@>=2.0.0,<2.15.0. With --revoke it revokes every affected release of the key's
+domain that is still active, in one run. Exit code: 2 if an affected release is still active, 3 if an SBOM
+is not the anchored one of a signed release (it proves nothing), 0 otherwise.
 
 Two-person release: "keygen --role approver" adds an approver key to releaseproof.json and turns the rule on.
 From then on a release is verified only when an approver ran "approve" on the file they tested.
@@ -54,6 +64,7 @@ const { values: opt, positionals } = parseArgs({
     key: { type: 'string' }, sbom: { type: 'string' }, domain: { type: 'string' }, out: { type: 'string' }, expect: { type: 'string' },
     api: { type: 'string' }, rpc: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     taxii: { type: 'string' }, role: { type: 'string' }, 'share-cti': { type: 'boolean' }, blocklist: { type: 'string' },
+    revoke: { type: 'boolean' },
   },
 });
 
@@ -219,6 +230,65 @@ const commands = {
     const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
     console.log(`\n  ${plural(results.length, 'indicator')}, ${bold(plural(confirmed.length, 'confirmed revocation'))}` +
       (opt.blocklist ? ` → ${opt.blocklist}` : '') + '\n');
+  },
+
+  async affected() {
+    const spec = parseComponentSpec(file);
+    if (opt.revoke && !opt.reason) throw new Error('Give --reason "<why these releases are revoked>", for example the CVE');
+    const signer = opt.revoke ? await loadSigner() : null;
+    const sboms = [];
+    for (const path of positionals.slice(2).length ? positionals.slice(2) : ['.']) {
+      const paths = (await stat(path)).isDirectory()
+        ? (await readdir(path)).filter((n) => n.toLowerCase().endsWith('.json')).sort().map((n) => join(path, n))
+        : [path];
+      for (const p of paths) sboms.push({ fileName: basename(p), bytes: await readFile(p) });
+    }
+    const results = await findAffected({ reg, rpc, sboms, spec, expectDomain: opt.expect });
+    const active = results.filter((r) => r.status === AFFECTED.ACTIVE);
+    const revoked = results.filter((r) => r.status === AFFECTED.REVOKED);
+    const skipped = results.filter((r) => r.status === AFFECTED.SKIPPED);
+    const done = signer ? await revokeAffected({ reg, results, reason: opt.reason, signer }) : [];
+    const stillActive = active.filter((r) => !done.some((d) => d.revoked && d.release.sha256 === r.release.sha256));
+    // An SBOM that is not the anchored one proves nothing, so the run cannot vouch that its release is clean.
+    process.exitCode = stillActive.length ? 2 : skipped.length ? 3 : 0;
+    if (opt.json) {
+      console.log(JSON.stringify({ component: spec.text, results, revoked: done }, null, 2));
+      return;
+    }
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    console.log(bold(`\nReleaseProof · affected  ${spec.text}`));
+    console.log(dim(`  ${plural(results.length, 'SBOM')} read, ${results.length - skipped.length} of them anchored and signed by their publisher`));
+    const line = (r) => `${r.release.product} ${r.release.version} (${r.release.fileName}) · ${r.release.publisher} (${r.release.publisherDomain})`;
+    const found = (r) => r.matches.map((m) => `${m.group ? `${m.group}:` : ''}${m.name} ${m.version ?? '(no version)'}`).join(', ');
+    for (const r of active) {
+      console.log(`\n  ${red(bold('⛔ AFFECTED'))}  ${line(r)}`);
+      console.log(`     ${found(r)} in ${r.fileName}, anchored in ${r.tarId} (version ${r.tarVersion})`);
+    }
+    for (const r of revoked) {
+      console.log(`\n  ${yellow('·  REVOKED ')}  ${line(r)}`);
+      console.log(`     ${found(r)} in ${r.fileName}; already revoked: ${r.release.revokedReason}`);
+    }
+    for (const r of skipped) {
+      console.log(`\n  ${dim('✘  SKIPPED ')}  ${r.fileName}: not the anchored SBOM of a signed release (${r.verdict}), so it proves nothing`);
+    }
+    for (const d of done) {
+      console.log(d.revoked
+        ? `\n  ${yellow(bold('⛔ REVOKED NOW'))} ${d.release.product} ${d.release.version}: ${d.tarId} (version ${d.version}), signed with key ${signer.kid}`
+        : `\n  ${dim('·  LEFT     ')} ${d.release.product} ${d.release.version}: ${d.reason}`);
+    }
+    const n = new Set([...active, ...revoked].map((r) => r.release.sha256)).size;
+    console.log(`\n  ${bold(plural(n, 'release'))} ${n === 1 ? 'ships' : 'ship'} ${spec.text}: ${stillActive.length} still active, ` +
+      `${revoked.length + done.filter((d) => d.revoked).length} revoked\n`);
+    if (stillActive.length && !signer) {
+      console.log(dim(`  To revoke them in one run: releaseproof affected "${file}" ${positionals.slice(2).join(' ')} --revoke --key <key file> --reason "<CVE>"\n`));
+    }
+    if (opt['share-cti']) {
+      for (const d of done.filter((x) => x.revoked)) {
+        const s = await shareRevocation({ reg, rpc, taxii, sha256: d.release.sha256 });
+        console.log(`  ${green('✔')} ${d.release.fileName} shared through BCBCTI: ${s.indicator.id}${s.ctiTarId ? ` · ${s.ctiTarId}` : ''}`);
+      }
+      console.log();
+    }
   },
 
   async history() {

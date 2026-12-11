@@ -18,6 +18,7 @@ A client who downloads a software release cannot easily tell whether the file is
 | Someone with Registry access registers a backdoored build under the publisher's name | ✘ **UNTRUSTED PUBLISHER**, because it is not signed with a key the publisher's domain publishes |
 | An attacker who took over the build pipeline publishes a backdoored build with the pipeline's own key | ✘ **UNTRUSTED PUBLISHER** for publishers with two-person release, because no release manager approved it |
 | Someone edits the Registry database (for example to hide a revocation) | ✘ **TAMPERED RECORD**, because the record no longer matches the on-chain checksum or the publisher's signature |
+| A vulnerable component is published (for example Log4Shell) | ⛔ **AFFECTED**: every release whose anchored SBOM ships it, revoked in one run with `affected --revoke` |
 | A security team reads revocations from a threat-intelligence feed | ⛔ **CONFIRMED** indicators, shared through Compellio BCBCTI and checked against the chain and the publisher's signature, go into a blocklist |
 
 Screenshots of the verify page (`npm run web`), running against the local Registry API and chain:
@@ -109,6 +110,21 @@ A revocation only protects clients who verify before they install. Security team
 
 BCBCTI has no authentication, so anyone who can reach it can submit an indicator. Anchoring proves the object was not changed after it was registered. The publisher's signature proves the claim is true. A forged "revoked" indicator against a genuine release is therefore UNCONFIRMED and never blocks it.
 
+## When a vulnerability is published: which releases ship it?
+
+The first question in every incident like Log4Shell is "which of our releases contain this component, and which clients have them?". ReleaseProof answers it from the SBOMs it anchored, and revokes the affected releases in one run:
+
+```bash
+node src/cli.js affected "log4j-core@<2.17.1" sboms/          # report only (exit 2 while an affected release is still active,
+                                                              # 3 if an SBOM is not the anchored one, 0 when all are clean)
+node src/cli.js affected "log4j-core@>=2.0-beta9,<2.15.0" sboms/ --revoke --key keys/my-company.example.key.json \
+  --reason "CVE-2021-44228 (Log4Shell), upgrade to 2.5.1" --share-cti
+```
+
+* **Only anchored SBOMs count.** Each SBOM file (CycloneDX or SPDX JSON) is verified like any other file: its SHA-256 must be the one anchored in a release record that the publisher signed. An edited SBOM can neither hide a component nor invent one: it is listed as skipped.
+* **Matching.** By name, `group:name` (Maven) or the name in the purl, nested components included, with an exact version or a range (`<`, `<=`, `>`, `>=`, several joined by commas; `2.0-beta9` sorts before `2.0`).
+* **Revoking.** `--revoke` signs a revocation for every affected release of the key's own domain that is still active (releases of other publishers are listed and left to them), each anchored as a new TAR version. A revocation needs no approval, also for publishers with two-person release. `--share-cti` then shares each one through BCBCTI, so security teams can block the affected builds on machines that already run them.
+
 ## Run it
 
 Requirements: **Docker Desktop** and **Node.js 20+**. There are no npm dependencies.
@@ -142,7 +158,10 @@ node src/cli.js history path/to/app-1.0.0.zip
 # 5. As a security team: read the feed, keep the confirmed revocations as a blocklist
 node src/cli.js cti-feed --blocklist blocklist.txt
 
-# 6. Verify page: drag a file in, or open /?sha256=<hash>&name=<file>
+# 6. A vulnerability is published: which releases ship the component? (--revoke revokes them in one run)
+node src/cli.js affected "log4j-core@<2.17.1" path/to/sboms/
+
+# 7. Verify page: drag a file in, or open /?sha256=<hash>&name=<file>
 npm run web        # http://localhost:3000 (also serves the demo publishers' key files)
 ```
 
@@ -164,7 +183,7 @@ Step 4 plays an attacker who registers a backdoored build as "Demo Software LLC"
 npm test     # unit tests, plus an end-to-end test when the Registry is running
 ```
 
-`test/verify.test.js` runs every verdict and attack from the [threat model](docs/threat-model.md), including two-person release, against an in-memory Registry and a stand-in chain, with no Docker. `test/cti.test.js` does the same for sharing and reading revocations, with a stand-in BCBCTI (forged, edited and unanchored indicators, pagination). `test/core.test.js` runs the end-to-end flow against the real Registry API, chain and BCBCTI. GitHub Actions runs them on every push, registers a two-person release that the install gate refuses until it is approved, revokes a release, shares it through BCBCTI, builds the blocklist and checks that the install gate refuses the revoked file.
+`test/verify.test.js` runs every verdict and attack from the [threat model](docs/threat-model.md), including two-person release, against an in-memory Registry and a stand-in chain, with no Docker. `test/cti.test.js` does the same for sharing and reading revocations, with a stand-in BCBCTI (forged, edited and unanchored indicators, pagination). `test/affected.test.js` covers finding and revoking the releases that ship a component (version ranges, nested and SPDX components, edited or unsigned SBOMs). `test/core.test.js` runs the end-to-end flow against the real Registry API, chain and BCBCTI. GitHub Actions runs them on every push, registers a two-person release that the install gate refuses until it is approved, revokes a release, shares it through BCBCTI, builds the blocklist and checks that the install gate refuses the revoked file.
 
 ### In the release pipeline: GitHub Action
 
@@ -232,6 +251,7 @@ With [Etherlink's published fees](https://docs.etherlink.com/network/fees) (exec
 ```
 src/core.js          Registry client, JCS, on-chain checks, publisher signatures, register / verify / revoke (Node and browser)
 src/cti.js           Revocations as STIX 2.1 indicators through BCBCTI (TAXII 2.1), feed checks
+src/sbom.js          Which releases ship a component: SBOM matching against anchored hashes, revoking them in one run
 src/cli.js           Command-line tool
 web/                 Verify page (index.html, app.js)
 server.js            Static server for the verify page

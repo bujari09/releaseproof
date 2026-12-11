@@ -214,7 +214,8 @@ Step 4 plays an attacker who registers a backdoored build as "Demo Software LLC"
 ### Tests
 
 ```bash
-npm test     # unit tests, plus an end-to-end test when the Registry is running
+npm test          # unit tests, plus an end-to-end test when the Registry is running
+npm run attacks   # the 18 attacks of the threat model, each with PASS or FAIL from the tests that stage it
 ```
 
 `test/verify.test.js` runs every verdict and attack from the [threat model](docs/threat-model.md), including two-person release, against an in-memory Registry and a stand-in chain, with no Docker. `test/cti.test.js` does the same for sharing and reading revocations, with a stand-in BCBCTI (forged, edited and unanchored indicators, pagination). `test/affected.test.js` covers finding and revoking the releases that ship a component (version ranges, nested and SPDX components, edited or unsigned SBOMs). `test/core.test.js` runs the end-to-end flow against the real Registry API, chain and BCBCTI. GitHub Actions runs them on every push, registers a two-person release that the install gate refuses until it is approved, revokes a release, shares it through BCBCTI, builds the blocklist and checks that the install gate refuses the revoked file.
@@ -317,7 +318,7 @@ registry/            docker-compose.yml from compellio/DCAP.Web and compellio/bc
 
 ## Limits of this proof of concept
 
-The [threat model](docs/threat-model.md) lists each attack and the check that catches it.
+The [threat model](docs/threat-model.md) lists each attack and the check that catches it. `npm run attacks` runs the tests and prints the result for each attack.
 
 * The demo runs on a local chain, and has also run on Etherlink Shadownet with no code change ([docs/shadownet](docs/shadownet/README.md)). Mainnet would need a funded wallet and a hosted Registry. On a public chain, DCAP.Web v0.0.9 sometimes reads the deployment receipt before the block is confirmed and answers HTTP 500. Running the command again registers the release.
 * Publisher identity rests on the publisher's domain (HTTPS). A key leak needs key rotation: the publisher lists a new key and removes the old one from `releaseproof.json`. Records signed with a removed key then show as untrusted, so a pilot would add a key history with validity dates.

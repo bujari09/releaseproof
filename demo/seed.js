@@ -17,7 +17,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Registry, DEFAULTS, sha256Hex, describeSbom, registerRelease, revokeRelease, approveRelease, generatePublisherKey, findReleaseIdsByHash } from '../src/core.js';
 import { Taxii, TAXII_DEFAULT, shareRevocation } from '../src/cti.js';
-import { ensureKeys, keyFile, approverKeyFile, localPublisherDoc } from './publishers.js';
+import { ensureKeys, keyFile, approverKeyFile, localPublisherDoc, listRevoked, clearRevoked } from './publishers.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const files = join(root, 'demo', 'files');
@@ -38,6 +38,7 @@ if (process.argv.includes('--reset')) {
 
 await mkdir(files, { recursive: true });
 await ensureKeys();
+if (process.argv.includes('--reset')) await clearRevoked();
 const signerOf = async (domain) => JSON.parse(await readFile(keyFile(domain), 'utf8'));
 const demoSoftware = await signerOf('localhost:4001');
 const exampleIT = await signerOf('localhost:4002');
@@ -80,6 +81,8 @@ try {
 } catch (err) {
   if (!/already revoked/.test(err.message)) throw err;
 }
+// Example IT also lists the revocation on its own domain.
+await listRevoked('localhost:4002', [(await reg.get((await findReleaseIdsByHash(reg, app120.sha256))[0])).data]);
 
 const app121 = await artefact('exampleapp-1.2.1.zip', 4600);
 await register(app121, { product: 'ExampleApp', version: '1.2.1', sbom: await sbomFor('exampleapp-1.2.1.cdx.json', 'ExampleApp', '1.2.1', 'Example IT LLC', exampleDeps) }, exampleIT);

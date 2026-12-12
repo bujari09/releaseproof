@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { generatePublisherKey, PUBLISHER_DOC_PATH } from '../src/core.js';
+import { generatePublisherKey, addRevocations, PUBLISHER_DOC_PATH } from '../src/core.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const KEYS_DIR = join(here, 'keys');
@@ -26,6 +26,21 @@ const docFile = (domain) => join(KEYS_DIR, `${slug(domain)}.releaseproof.json`);
 // The public key file of a demo publisher, read from disk (for scripts that run without the sites).
 export async function localPublisherDoc(domain) {
   return JSON.parse(await readFile(docFile(domain), 'utf8'));
+}
+
+// The demo publisher lists its revoked releases in its key file, as a real publisher does on its domain.
+export async function listRevoked(domain, records) {
+  await writeFile(docFile(domain), JSON.stringify(addRevocations(await localPublisherDoc(domain), records), null, 2) + '\n');
+}
+
+// A fresh demo state: the publishers list no revoked releases yet.
+export async function clearRevoked() {
+  for (const p of PUBLISHERS) {
+    const doc = await localPublisherDoc(p.domain).catch(() => null);
+    if (!doc?.revoked) continue;
+    delete doc.revoked;
+    await writeFile(docFile(p.domain), JSON.stringify(doc, null, 2) + '\n');
+  }
 }
 
 export async function ensureKeys() {

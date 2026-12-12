@@ -1,6 +1,6 @@
 # ReleaseProof: plan to adoption
 
-This is the long version of section 2 of the PoC report. The targets below are goals we will test in the pilot. They are not a forecast.
+This is the long version of section 2 of the [PoC report](ReleaseProof_PoC_Report.pdf). The targets below are goals we will test in the pilot. They are not a forecast.
 
 ## 1. Who uses it, who pays
 
@@ -51,10 +51,13 @@ The numbers are deliberately small. A product line costs less than a code-signin
 
 ## 5. How we reach them
 
-- **Industry events, tech meetups and B2B matchmaking** for IT companies: a live demo that changes one byte of a release and shows the client catching it.
-- **ICT associations and universities**: talks and joint workshops.
-- **Hands-on workshops for developers** on securing release pipelines. The author works as a technology trainer.
-- **GitHub Marketplace**: the Action is the self-serve path for publishers outside the region.
+| Order | Channel | Who exactly | First step | How we know it works |
+|---|---|---|---|---|
+| 1 | **First pilot as a reference case** | New Born Media (section 8) | Follow-up call, then a 4–6 week pilot on their WordPress plugins | A pilot report the next publishers can read: releases registered, verifications, one revocation drill |
+| 2 | **Kosovo ICT association and innovation hubs** | STIKK (Kosovo ICT Association) members; Innovation Centre Kosovo events | A live demo at a member event: change one byte of a release and show the client catching it | Qualified publishers met per event; pilots that come from it |
+| 3 | **Developer workshops** | Universities and tech meetups in Prishtina | A hands-on workshop on securing release pipelines (the author works as a technology trainer) | Teams that add the GitHub Action to a real repository |
+| 4 | **GitHub Marketplace** | Publishers outside the region who already build with GitHub Actions | List the ReleaseProof Action (Q2 2027) | Installs of the Action; product lines that move to the paid plan |
+| 5 | **Compliance partners** | Consultants and auditors who prepare EU clients for NIS2 and the CRA | Give them the free verifier and a one-page CRA checklist | Customers that come through a partner (2029 target) |
 
 ## 6. Pricing
 
@@ -81,7 +84,9 @@ ReleaseProof ties the signature to the publisher's own domain, with no certifica
 
 | Date | Who | Outcome |
 |---|---|---|
-| 10 Dec 2026 | A Kosovo software company that builds and distributes software for clients (named in the PoC report) | The need is real for the software they distribute and for institutional and EU clients. They are interested in a pilot, and a follow-up call is planned |
+| 10 Dec 2026 | **New Born Media**, a Kosovo software company that builds and distributes software for clients. Interview with Valdrin Rushiti, Founder & CEO | For projects they host themselves, clients check nothing and the need is low. The need is real for software they distribute (their WordPress plugins) and for institutional and EU clients, whose contracts already ask for security and documentation. Clients hear about a vulnerability by email, only when it is serious, with no formal process. They are interested in a pilot on their WordPress plugins and offered a follow-up call |
+
+This sets the first buyer: teams that ship software others install, and sell to institutions or into the EU.
 
 ## Sources
 

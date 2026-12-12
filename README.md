@@ -5,7 +5,7 @@
 **Tamper-evident software releases on the Compellio Registry API.**
 BlockJump Open Innovation Challenges 2026 · Challenge 3 · Cybersecurity
 
-**Demo video (1:50):** https://youtu.be/vtDh_6UTAkM · **Evaluating it:** [EVALUATING.md](EVALUATING.md) maps every claim in the PoC report to a command and its expected result (about five minutes after setup).
+**PoC report:** [docs/ReleaseProof_PoC_Report.pdf](docs/ReleaseProof_PoC_Report.pdf) · **Plan to adoption:** [docs/adoption-plan.md](docs/adoption-plan.md) · **Demo video (1:50):** https://youtu.be/vtDh_6UTAkM · **Evaluating it:** [EVALUATING.md](EVALUATING.md) maps every claim in the PoC report to a command and its expected result (about five minutes after setup).
 
 **On a public testnet:** the demo releases, a revocation, a two-person approval and a BCBCTI indicator are registered on Etherlink Shadownet. Anyone can check them against the public chain with `node demo/check-shadownet.js`, without Docker. TAR contracts, verdicts and measured fees: [docs/shadownet](docs/shadownet/README.md).
 
@@ -20,6 +20,7 @@ A client who downloads a software release cannot easily tell whether the file is
 | Someone with Registry access registers a backdoored build under the publisher's name | ✘ **UNTRUSTED PUBLISHER**, because it is not signed with a key the publisher's domain publishes |
 | An attacker who took over the build pipeline publishes a backdoored build with the pipeline's own key | ✘ **UNTRUSTED PUBLISHER** for publishers with two-person release, because no release manager approved it |
 | Someone edits the Registry database (for example to hide a revocation) | ✘ **TAMPERED RECORD**, because the record no longer matches the on-chain checksum or the publisher's signature |
+| Someone deletes a revoked release's record and registers its signed, active version again | ⛔ **REVOKED**, because the publisher's own key file lists the release as revoked |
 | A vulnerable component is published (for example Log4Shell) | ⛔ **AFFECTED**: every release whose anchored SBOM ships it, revoked in one run with `affected --revoke` |
 | A security team reads revocations from a threat-intelligence feed | ⛔ **CONFIRMED** indicators, shared through Compellio BCBCTI and checked against the chain and the publisher's signature, go into a blocklist |
 
@@ -67,19 +68,19 @@ Kosovo IT companies that build software for EU clients will be asked for both. R
 
 ### Every call, mapped to the code
 
-ReleaseProof calls the Registry API with plain `fetch` (no SDK) in [src/core.js](src/core.js#L230-L258). It reads the chain directly over JSON-RPC, not through the Registry.
+ReleaseProof calls the Registry API with plain `fetch` (no SDK) in [src/core.js](src/core.js#L250-L278). It reads the chain directly over JSON-RPC, not through the Registry.
 
 **Registry API (DCAP.Web v0.0.9)**
 
 | Call | Used by | Code | What it does here |
 |---|---|---|---|
-| `POST /api/v1/TAR` | `register` | [ensureProfile](src/core.js#L316), [registerRelease](src/core.js#L369) | Registers the root schema and the `SoftwareRelease` profile once, then one TAR per release. The Registry deploys its contract and anchors version 1. |
-| `POST /api/v1/TAR/find` | `verify`, `revoke`, `approve`, `affected`, the verify page | [findReleaseIdsByHash](src/core.js#L364), [verifyRelease](src/core.js#L504) | Finds the record from the file alone: `data.sha256`, `data.sbom.sha256` for an SBOM, `data.fileName` when the file is unknown, `data.@id` for the profile. |
-| `GET /api/v1/TAR/{id}` | `verify`, `revoke`, `approve`, `history` | [revokeRelease](src/core.js#L382), [approveRelease](src/core.js#L399), [releaseHistory](src/core.js#L425) | Reads the latest version, which the verifier then compares with `totalVersions()` on-chain. |
-| `PUT /api/v1/TAR/{id}` | `revoke`, `approve`, `affected --revoke` | [revokeRelease](src/core.js#L382), [approveRelease](src/core.js#L399), [revokeAffected](src/sbom.js#L135) | Adds a signed new version: `status: revoked` with a reason, or the release manager's approval. |
-| `GET /api/v1/TAR/version/{id}:{n}` | `history`, `verify`, `cti-feed` | [releaseHistory](src/core.js#L425), [earlierRevocation](src/core.js#L453), [checkAnchor](src/cti.js#L152) | Reads every earlier version, so an older revocation cannot be hidden behind a newer active one. |
+| `POST /api/v1/TAR` | `register` | [ensureProfile](src/core.js#L336), [registerRelease](src/core.js#L389) | Registers the root schema and the `SoftwareRelease` profile once, then one TAR per release. The Registry deploys its contract and anchors version 1. |
+| `POST /api/v1/TAR/find` | `verify`, `revoke`, `approve`, `affected`, the verify page | [findReleaseIdsByHash](src/core.js#L384), [verifyRelease](src/core.js#L532) | Finds the record from the file alone: `data.sha256`, `data.sbom.sha256` for an SBOM, `data.fileName` when the file is unknown, `data.@id` for the profile. |
+| `GET /api/v1/TAR/{id}` | `verify`, `revoke`, `approve`, `history` | [revokeRelease](src/core.js#L402), [approveRelease](src/core.js#L419), [releaseHistory](src/core.js#L445) | Reads the latest version, which the verifier then compares with `totalVersions()` on-chain. |
+| `PUT /api/v1/TAR/{id}` | `revoke`, `approve`, `affected --revoke` | [revokeRelease](src/core.js#L402), [approveRelease](src/core.js#L419), [revokeAffected](src/sbom.js#L135) | Adds a signed new version: `status: revoked` with a reason, or the release manager's approval. |
+| `GET /api/v1/TAR/version/{id}:{n}` | `history`, `verify`, `cti-feed` | [releaseHistory](src/core.js#L445), [earlierRevocation](src/core.js#L473), [checkAnchor](src/cti.js#L152) | Reads every earlier version, so an older revocation cannot be hidden behind a newer active one. |
 
-**Chain (JSON-RPC, read-only)** in [readChain](src/core.js#L285):
+**Chain (JSON-RPC, read-only)** in [readChain](src/core.js#L305):
 
 | Call | What it checks |
 |---|---|
@@ -107,6 +108,8 @@ Anchoring proves that a record was not changed. It does not prove who wrote it: 
 4. The verifier fetches the key file from the domain named in the record and checks that the signing key is listed there, the signature matches, and the domain belongs to the publisher name in the record. If not: **UNTRUSTED PUBLISHER**.
 
 A client that knows its vendor can also pin the domain: `releaseproof verify app.zip --expect demo-software.example`. Then a release signed by any other domain is rejected, even a validly signed one. When several records share a file's SHA-256, the verifier judges each one and a signed revocation always wins, so a second record cannot hide it.
+
+**Revocations on the publisher's domain.** `revoke` (and `affected --revoke`) also lists the release in the publisher's `releaseproof.json`: `"revoked": [{ "sha256": …, "reason": …, "revokedAt": … }]`. Once the publisher publishes the file again, the release stays revoked even if someone with access to the Registry's storage deletes its record and registers the signed, active version again: the verifier reads the list from the publisher's own domain.
 
 ### Two-person release
 
@@ -215,7 +218,7 @@ Step 4 plays an attacker who registers a backdoored build as "Demo Software LLC"
 
 ```bash
 npm test          # unit tests, plus an end-to-end test when the Registry is running
-npm run attacks   # the 18 attacks of the threat model, each with PASS or FAIL from the tests that stage it
+npm run attacks   # the 19 attacks of the threat model, each with PASS or FAIL from the tests that stage it
 ```
 
 `test/verify.test.js` runs every verdict and attack from the [threat model](docs/threat-model.md), including two-person release, against an in-memory Registry and a stand-in chain, with no Docker. `test/cti.test.js` does the same for sharing and reading revocations, with a stand-in BCBCTI (forged, edited and unanchored indicators, pagination). `test/affected.test.js` covers finding and revoking the releases that ship a component (version ranges, nested and SPDX components, edited or unsigned SBOMs). `test/core.test.js` runs the end-to-end flow against the real Registry API, chain and BCBCTI. GitHub Actions runs them on every push, registers a two-person release that the install gate refuses until it is approved, revokes a release, shares it through BCBCTI, builds the blocklist and checks that the install gate refuses the revoked file.
@@ -307,7 +310,7 @@ demo/seed.js         Demo releases for the verify page
 demo/publishers.js   Local stand-ins for the publishers' websites (key files)
 demo/measure-gas.js  Gas and transaction size of every Registry transaction on the local chain
 demo/check-shadownet.js  Checks the records registered on Etherlink Shadownet against the public chain
-EVALUATING.md        Every claim of the PoC report, with the command that shows it
+EVALUATING.md        Every claim of the PoC report (docs/ReleaseProof_PoC_Report.pdf), with the command that shows it
 action.yml           GitHub Action: sign and register a release from CI
 install-gate/        Verify before install (bash and PowerShell)
 test/                Unit, verifier and end-to-end tests

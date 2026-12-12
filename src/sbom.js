@@ -121,7 +121,7 @@ export async function findAffected({ reg, rpc, sboms, spec, resolvePublisher = f
     const d = v.tar.data;
     const release = {
       product: d.product, version: d.version, fileName: d.fileName, sha256: d.sha256,
-      publisher: d.publisher, publisherDomain: d.publisherDomain, revokedReason: d.revokedReason,
+      publisher: d.publisher, publisherDomain: d.publisherDomain, revokedReason: d.revokedReason ?? v.publisher?.listed?.reason,
     };
     const matches = matchComponents(components, parsed);
     const status = !matches.length ? AFFECTED.NOT_AFFECTED : v.verdict === VERDICT.REVOKED ? AFFECTED.REVOKED : AFFECTED.ACTIVE;

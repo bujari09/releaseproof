@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// ReleaseProof attack matrix: runs the test suite and reports, for each of the 18 attacks in
+// ReleaseProof attack matrix: runs the test suite and reports, for each attack in
 // docs/threat-model.md, whether every test that stages it passed.
 // Run from the repository root:  npm run attacks
 // Without Docker the in-memory tests run; with `npm run registry:up` the end-to-end tests against

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // ReleaseProof CLI: register, verify and revoke software releases on the Compellio Registry API.
 import { readFile, readdir, stat, writeFile, mkdir } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   DEFAULTS, Registry, VERDICT, ensureProfile, registerRelease, revokeRelease, verifyRelease,
-  findReleaseIdsByHash, releaseHistory, approveRelease, sha256Hex, parseTarId, generatePublisherKey, describeSbom, publisherDocUrl, PUBLISHER_DOC_PATH,
+  findReleaseIdsByHash, releaseHistory, approveRelease, sha256Hex, parseTarId, generatePublisherKey, describeSbom, publisherDocUrl, PUBLISHER_DOC_PATH, addRevocations,
 } from './core.js';
 import { Taxii, TAXII_DEFAULT, CTI_STATUS, shareRevocation, readFeed } from './cti.js';
 import { AFFECTED, parseComponentSpec, findAffected, revokeAffected } from './sbom.js';
@@ -23,7 +23,7 @@ Usage
   releaseproof register <file> --key <key file> --product <name> --version <x.y.z> [--sbom <file>] [--commit <sha>] [--notes <text>]
   releaseproof approve  <file> --key <approver key file>
   releaseproof verify   <file or its SBOM> [--expect <domain>] [--json]
-  releaseproof revoke   <file> --key <key file> --reason <text> [--share-cti]
+  releaseproof revoke   <file> --key <key file> --reason <text> [--doc <releaseproof.json>] [--share-cti]
   releaseproof share-cti <revoked file>
   releaseproof cti-feed [--blocklist <file>] [--json]
   releaseproof history  <file>
@@ -52,6 +52,8 @@ From then on a release is verified only when an approver ran "approve" on the fi
 
 keygen writes a private key file and releaseproof.json. Publish releaseproof.json at
 https://<domain>${PUBLISHER_DOC_PATH}: verifiers fetch the publisher's public key from there.
+revoke (and affected --revoke) also lists the release as revoked in releaseproof.json, next to the key file
+or given with --doc. Publish it again: a release your domain lists as revoked is never verified.
 
 Exit codes for verify: 0 verified, 2 revoked, 3 modified or unknown file, 4 tampered record, 5 untrusted publisher.
 `;
@@ -64,7 +66,7 @@ const { values: opt, positionals } = parseArgs({
     key: { type: 'string' }, sbom: { type: 'string' }, domain: { type: 'string' }, out: { type: 'string' }, expect: { type: 'string' },
     api: { type: 'string' }, rpc: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     taxii: { type: 'string' }, role: { type: 'string' }, 'share-cti': { type: 'boolean' }, blocklist: { type: 'string' },
-    revoke: { type: 'boolean' },
+    revoke: { type: 'boolean' }, doc: { type: 'string' },
   },
 });
 
@@ -87,6 +89,22 @@ async function loadSigner() {
   if (!signer.jwk?.d || !signer.kid || !signer.publisher || !signer.domain) throw new Error(`${path} is not a ReleaseProof signing key`);
   return signer;
 }
+
+// Lists revoked releases in the publisher's releaseproof.json: --doc, or the file next to the key file.
+async function listRevocations(signer, records) {
+  const keyPath = opt.key ?? process.env.RP_KEY;
+  const candidates = [opt.doc, keyPath?.replace(/\.key\.json$/i, '.releaseproof.json'), keyPath && join(dirname(keyPath), 'releaseproof.json')];
+  for (const path of candidates.filter(Boolean)) {
+    const doc = await readFile(path, 'utf8').then(JSON.parse, () => null);
+    if (doc?.domain !== signer.domain) continue;
+    await writeFile(path, JSON.stringify(addRevocations(doc, records), null, 2) + '\n');
+    return path;
+  }
+  return null;
+}
+const listedRow = (path, domain) => (path
+  ? `${path}  → publish at ${publisherDocUrl(domain)}`
+  : yellow(`no releaseproof.json of ${domain} found: give it with --doc, then publish it at ${publisherDocUrl(domain)}`));
 
 const row = (label, value) => console.log(`  ${dim(label.padEnd(10))} ${value}`);
 const contractLink = (id) => `${explorer}/address/${parseTarId(id).address}`;
@@ -189,6 +207,7 @@ const commands = {
     row('TAR id', tar.id);
     row('Version', `${tar.version} (earlier versions stay readable), signed with key ${signer.kid}`);
     row('Reason', tar.data.revokedReason);
+    row('Listed', listedRow(await listRevocations(signer, [tar.data]), signer.domain));
     if (opt['share-cti']) await commands['share-cti']();
   },
 
@@ -248,6 +267,10 @@ const commands = {
     const revoked = results.filter((r) => r.status === AFFECTED.REVOKED);
     const skipped = results.filter((r) => r.status === AFFECTED.SKIPPED);
     const done = signer ? await revokeAffected({ reg, results, reason: opt.reason, signer }) : [];
+    const revokedNow = done.filter((d) => d.revoked);
+    const listedPath = revokedNow.length
+      ? await listRevocations(signer, revokedNow.map((d) => ({ ...d.release, revokedReason: opt.reason, revokedAt: new Date().toISOString() })))
+      : null;
     const stillActive = active.filter((r) => !done.some((d) => d.revoked && d.release.sha256 === r.release.sha256));
     // An SBOM that is not the anchored one proves nothing, so the run cannot vouch that its release is clean.
     process.exitCode = stillActive.length ? 2 : skipped.length ? 3 : 0;
@@ -276,6 +299,7 @@ const commands = {
         ? `\n  ${yellow(bold('⛔ REVOKED NOW'))} ${d.release.product} ${d.release.version}: ${d.tarId} (version ${d.version}), signed with key ${signer.kid}`
         : `\n  ${dim('·  LEFT     ')} ${d.release.product} ${d.release.version}: ${d.reason}`);
     }
+    if (revokedNow.length) console.log(`\n  ${dim('Listed    ')} ${listedRow(listedPath, signer.domain)}`);
     const n = new Set([...active, ...revoked].map((r) => r.release.sha256)).size;
     console.log(`\n  ${bold(plural(n, 'release'))} ${n === 1 ? 'ships' : 'ship'} ${spec.text}: ${stillActive.length} still active, ` +
       `${revoked.length + done.filter((d) => d.revoked).length} revoked\n`);

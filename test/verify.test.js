@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   VERDICT, sha256Hex, buildReleaseRecord, verifyRelease, generatePublisherKey, signRecord,
-  checkPublisher, publisherDocUrl, approveRelease, approveRecord,
+  checkPublisher, publisherDocUrl, approveRelease, approveRecord, addRevocations, listedRevocation,
 } from '../src/core.js';
 import { startChain, chain, MemoryRegistry } from './fakes.js';
 
@@ -136,6 +136,35 @@ test('a signed revocation is final: a later active version of the same TAR does 
   assert.equal(r.tar.version, 3);
   assert.equal(r.verdict, VERDICT.REVOKED);
   assert.match(r.message, /revoked it in version 2: CVE-2026-0001/);
+});
+
+test('REVOKED: a release its publisher lists as revoked stays revoked, even when its record is deleted and registered again as active', async () => {
+  const listing = await generatePublisherKey({ publisher: 'Listing Software LLC', domain: 'listing.example' });
+  docs['listing.example'] = listing.publicDoc;
+  const reg = new MemoryRegistry();
+  const { sha256, tar } = await release(reg, 'listed.zip', listing.signer);
+  const revoked = await revoke(reg, tar, listing.signer);
+  docs['listing.example'] = addRevocations(listing.publicDoc, [revoked.data]);
+  // A Registry insider deletes the TAR from storage and registers the signed, active version 1 as a new TAR.
+  const v1 = (await reg.getVersion(tar.id, 1)).data;
+  reg.tars.delete(tar.id);
+  const replayed = await reg.create(v1);
+  const r = await verify(reg, sha256);
+  assert.equal(r.tar.id, replayed.id);
+  assert.equal(r.tar.data.status, 'active');
+  assert.equal(r.verdict, VERDICT.REVOKED);
+  assert.match(r.message, /lists it as revoked: CVE-2026-0001/);
+  assert.ok(r.publisher.checks.some((c) => c.ok && /listing\.example lists this release as revoked/.test(c.label)));
+});
+
+test('the revocation list: each release is listed once, and a new key keeps the list', async () => {
+  const data = { sha256: 'AB'.repeat(32), product: 'PayrollApp', version: '1.0', revokedReason: 'CVE-2026-0002', revokedAt: '2026-12-12T10:00:00Z' };
+  const doc = addRevocations(addRevocations(publisher.publicDoc, [data]), [data]);
+  assert.equal(doc.revoked.length, 1);
+  assert.equal(listedRevocation(doc, 'ab'.repeat(32)).reason, 'CVE-2026-0002');
+  assert.equal(listedRevocation(publisher.publicDoc, 'ab'.repeat(32)), null);
+  const approver = await generatePublisherKey({ publisher: 'Demo Software LLC', domain: 'demo.example', role: 'approver', existingDoc: doc });
+  assert.deepEqual(approver.publicDoc.revoked, doc.revoked);
 });
 
 test('a revocation written by someone else is not accepted as a revocation', async () => {

@@ -126,6 +126,7 @@ export async function generatePublisherKey({ publisher, domain, role, existingDo
   const publicDoc = { publisher, domain, keys: [...(existingDoc?.keys ?? []), entry] };
   const policy = role === ROLE_APPROVER ? { ...existingDoc?.policy, approval: 'required' } : existingDoc?.policy;
   if (policy) publicDoc.policy = policy;
+  if (existingDoc?.revoked) publicDoc.revoked = existingDoc.revoked;
   return { signer: { kid, publisher, domain, ...(role ? { role } : {}), jwk: privateJwk }, publicDoc };
 }
 
@@ -156,6 +157,25 @@ export async function signRecord(data, signer) {
 export async function approveRecord(data, approver) {
   const others = (data.approvals ?? []).filter((a) => a.kid !== approver.kid);
   return { ...data, approvals: [...others, await es256Sign(data, approver)] };
+}
+
+// The publisher's own list of revoked releases, in the same file as its keys:
+//   { ..., "revoked": [ { "sha256": "...", "product": "...", "version": "...", "reason": "...", "revokedAt": "..." } ] }
+// Only the domain owner can publish this file, so a revocation listed here stands even if a Registry record of
+// the release is deleted or registered again as active.
+export function addRevocations(doc, records) {
+  const revoked = [...(doc.revoked ?? [])];
+  for (const d of records) {
+    const sha256 = String(d.sha256).toLowerCase();
+    if (revoked.some((r) => r.sha256 === sha256)) continue;
+    revoked.push({ sha256, product: d.product, version: d.version, reason: d.revokedReason, revokedAt: d.revokedAt });
+  }
+  return { ...doc, revoked };
+}
+
+export function listedRevocation(doc, sha256) {
+  const h = String(sha256 ?? '').toLowerCase();
+  return (Array.isArray(doc?.revoked) ? doc.revoked : []).find((r) => String(r?.sha256).toLowerCase() === h) ?? null;
 }
 
 export async function fetchPublisherDoc(domain) {
@@ -222,7 +242,7 @@ export async function checkPublisher(data, resolvePublisher = fetchPublisherDoc)
   } else if (approver) {
     checks.push({ ok: true, label: `Also approved by approver key ${approver}` });
   }
-  return { ...done(), signed, approval };
+  return { ...done(), signed, approval, url, listed: listedRevocation(doc, data.sha256) };
 }
 
 // ---------------------------------------------------------------- Registry API
@@ -490,6 +510,14 @@ async function judge(reg, rpc, id, resolvePublisher, subject) {
     message = subject === 'sbom'
       ? `This is the original SBOM of ${d.product} ${d.version}, but ${r.publisher} (${r.publisherDomain}) revoked that release in version ${revocation.version}: ${r.revokedReason}`
       : `This is the original ${d.product} ${d.version}, but ${r.publisher} (${r.publisherDomain}) revoked it in version ${revocation.version}: ${r.revokedReason}`;
+  } else if (publisher.listed) {
+    // The publisher's own domain lists the release as revoked: no Registry record can make it active again.
+    const l = publisher.listed;
+    verdict = VERDICT.REVOKED;
+    publisher.checks.push({ ok: true, label: `${d.publisherDomain} lists this release as revoked at ${publisher.url}` });
+    message = subject === 'sbom'
+      ? `This is the original SBOM of ${d.product} ${d.version}, but ${d.publisher} (${d.publisherDomain}) lists that release as revoked: ${l.reason ?? 'revoked by the publisher'}`
+      : `This is the original ${d.product} ${d.version}, but ${d.publisher} (${d.publisherDomain}) lists it as revoked: ${l.reason ?? 'revoked by the publisher'}`;
   } else {
     verdict = VERDICT.VERIFIED;
     message = subject === 'sbom'

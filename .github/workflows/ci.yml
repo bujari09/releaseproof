@@ -38,7 +38,7 @@ jobs:
           RP_REQUIRE_REGISTRY: '1'
           RP_REQUIRE_BCBCTI: '1'
 
-      - name: Attack matrix (the 18 attacks of docs/threat-model.md)
+      - name: Attack matrix (the attacks of docs/threat-model.md)
         run: npm run attacks
         env:
           RP_REQUIRE_REGISTRY: '1'

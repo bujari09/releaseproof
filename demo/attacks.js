@@ -5,7 +5,7 @@
 // Without Docker the in-memory tests run; with `npm run registry:up` the end-to-end tests against
 // the real Registry API, chain and BCBCTI run too, and are shown in the last column.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,7 +40,8 @@ const attacks = rows('## The test for each attack').map(([n, attack, tests]) => 
 });
 
 // Run the suite once, TAP output: "ok 12 - name", "not ok 12 - name", "# SKIP ...".
-const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'test/'], { cwd: root, encoding: 'utf8' });
+const testFiles = readdirSync(join(root, 'test')).filter((f) => f.endsWith('.test.js')).map((f) => join('test', f));
+const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...testFiles], { cwd: root, encoding: 'utf8' });
 const results = new Map();
 for (const line of (run.stdout ?? '').split('\n')) {
   const m = line.match(/^(ok|not ok) \d+ - (.*?)(\s+# SKIP.*)?$/);

@@ -10,7 +10,7 @@
     "web": "node server.js",
     "demo": "node demo/run-demo.js",
     "seed": "node demo/seed.js",
-    "test": "node --test test/",
+    "test": "node --test test/affected.test.js test/core.test.js test/cti.test.js test/verify.test.js",
     "attacks": "node demo/attacks.js"
   },
   "engines": { "node": ">=20" },

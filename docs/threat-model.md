@@ -45,7 +45,7 @@ The release file itself never leaves the client: the CLI and the verify page com
 
 ## The test for each attack
 
-Each row names the tests that stage the attack and assert the verdict. `verify`, `cti` and `affected` tests run against an in-memory Registry, a stand-in chain and a stand-in BCBCTI, so they need no Docker; `e2e` tests run against the real Registry API, chain and BCBCTI (`npm run registry:up`). To run one: `node --test --test-name-pattern="look-alike" test/`.
+Each row names the tests that stage the attack and assert the verdict. `verify`, `cti` and `affected` tests run against an in-memory Registry, a stand-in chain and a stand-in BCBCTI, so they need no Docker; `e2e` tests run against the real Registry API, chain and BCBCTI (`npm run registry:up`). To run one: `node --test --test-name-pattern="look-alike" test/verify.test.js`.
 
 | # | Attack | Tests (file · name) |
 |---|---|---|

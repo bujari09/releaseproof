@@ -54,7 +54,6 @@ The numbers are deliberately small. A product line costs less than a code-signin
 - **Industry events, tech meetups and B2B matchmaking** for IT companies: a live demo that changes one byte of a release and shows the client catching it.
 - **ICT associations and universities**: talks and joint workshops.
 - **Hands-on workshops for developers** on securing release pipelines. The author works as a technology trainer.
-- **Promotion by Compellio and Kutia**, who may promote BlockJump PoCs to attract pilot funding.
 - **GitHub Marketplace**: the Action is the self-serve path for publishers outside the region.
 
 ## 6. Pricing
